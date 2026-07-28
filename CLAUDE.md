@@ -108,6 +108,20 @@ phone reopens the page. `sw.js` must stay served from the root path or its scope
 and push needs a secure context — over an SSH tunnel the page is localhost, which qualifies, but a bare
 LAN IP over http does not.
 
+**Claude Code repaints its viewport in place, so an agent session accumulates no terminal scrollback.**
+Measured, not assumed: `historyLines` (the headless screen's `baseY`) stays at 0 for a Claude Code
+session even after pages of output, while a `cmd.exe` session accumulates normally. No amount of
+scrolling — touch, arrow keys, or buttons — can show earlier conversation, because it was never pushed
+into the buffer. **The activity log is the history**, which is why `TEXT_LIMIT` keeps whole prompts and
+replies rather than one-line summaries. Do not "fix" scrolling to solve a missing-history report without
+checking `historyLines` first.
+
+**Transcript discovery never gives up.** Claude Code writes the transcript on the first real prompt, not
+at startup, so a session that is started and picked up from a phone an hour later has no transcript for
+as long as nobody types. A discovery timeout left the activity feed permanently dead for exactly that
+case. Polling slows to `LAZY_POLL_MS` after a minute and emits `unavailable` after `DISCOVERY_GRACE_MS`,
+but keeps looking, and emits `available` to retract the warning if the file turns up.
+
 **Transcript discovery matches on birth time, not modification time.** A Claude Code session the user
 started themselves lives in the same project directory and is written to constantly, so by mtime it
 always looks freshest. `BIRTHTIME_TOLERANCE_MS` is deliberately small: a session records its start before

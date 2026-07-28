@@ -34,6 +34,11 @@ class Screen {
     this.term.resize(cols, rows);
   }
 
+  /** How many lines have scrolled off the top — i.e. how much history exists. */
+  get historyLines() {
+    return this.term.buffer.active.baseY;
+  }
+
   /**
    * xterm parses writes on an internal queue, so serializing synchronously can
    * catch a partially applied frame. A zero-length write is queued behind

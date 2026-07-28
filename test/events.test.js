@@ -180,6 +180,35 @@ test('discovery ignores a transcript that predates the session', async () => {
   fs.rmSync(home, { recursive: true, force: true });
 });
 
+test('discovery keeps looking after the eager window closes', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-late-'));
+  process.env.CLAUDE_CONFIG_DIR = path.join(home, '.claude');
+  const cwd = path.join(home, 'proj');
+  fs.mkdirSync(cwd);
+  const dir = projectDir(cwd);
+  fs.mkdirSync(dir, { recursive: true });
+
+  // Claude Code writes the transcript on the first real prompt, not at startup.
+  // A session started and picked up later therefore has no transcript for a
+  // long time, and a feed that gives up on a timer would stay dead for good.
+  const feed = new ClaudeCodeFeed({ cwd, startedAt: Date.now() - 20 * 60_000 });
+  const seen = [];
+  feed.on('event', (e) => seen.push(e));
+
+  const file = path.join(dir, 'late.jsonl');
+  fs.writeFileSync(file, `${JSON.stringify(entry({ type: 'user', message: { content: 'typed much later' } }))}\n`);
+
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline && seen.length === 0) await new Promise((r) => setTimeout(r, 100));
+
+  assert.strictEqual(seen.length, 1, 'feed stopped looking and never saw the transcript');
+  assert.strictEqual(seen[0].text, 'typed much later');
+
+  feed.stop();
+  delete process.env.CLAUDE_CONFIG_DIR;
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
 test('the feed discovers a transcript and streams appended entries', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-feed-'));
   process.env.CLAUDE_CONFIG_DIR = path.join(home, '.claude');

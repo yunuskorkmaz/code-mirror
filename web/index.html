@@ -50,8 +50,12 @@
      to scroll. */
   #stage { flex: 1 1 auto; position: relative; min-height: 0; overflow: hidden;
     display: flex; align-items: center; justify-content: center; }
-  body.read #stage { display: block; overflow: auto; touch-action: pan-x pan-y;
-    -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  /* Horizontal only. Vertical belongs to xterm's own viewport, which is where
+     the scrollback lives — two nested vertical scrollers made a swipe up pan
+     the grid instead of reaching the history. scrollTop is still settable
+     programmatically, so keeping the cursor in view still works. */
+  body.read #stage { display: block; overflow-x: auto; overflow-y: hidden;
+    touch-action: pan-x; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   #screen { transform-origin: center center; }
   body.read #screen { transform: none !important; width: max-content; }
 
@@ -121,6 +125,11 @@
       <button data-special="escape">esc</button>
       <button data-special="up">↑</button>
       <button data-special="down">↓</button>
+      <!-- Scroll this terminal's own history. Unlike pgup/pgdn these send
+           nothing to the agent, so history stays reachable even when a gesture
+           is swallowed by the wrong layer. -->
+      <button data-scroll="up" title="scroll back through history">⇞</button>
+      <button data-scroll="down" title="scroll forward through history">⇟</button>
       <button data-special="enter">⏎</button>
       <button data-special="newline" title="newline without submitting">↵+</button>
       <button data-special="tab">⇥</button>

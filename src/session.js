@@ -125,6 +125,7 @@ class Session extends EventEmitter {
     this.feedUnavailable = null;
     this.feed?.on('event', (event) => this.#publish(this.events.push(event)));
     this.feed?.on('unavailable', (reason) => { this.feedUnavailable = reason; });
+    this.feed?.on('available', () => { this.feedUnavailable = null; });
   }
 
   #publish(event) {
@@ -283,6 +284,8 @@ class Session extends EventEmitter {
       createdAt: this.createdAt,
       exited: this.exited,
       adapter: this.adapter?.id || null,
+      // How much scrolled-off history the snapshot can hand a joining client.
+      historyLines: this.killed ? 0 : this.screen.historyLines,
       lock: this.lock,
       state: { ...this.events.state(), unavailable: this.feedUnavailable },
     };

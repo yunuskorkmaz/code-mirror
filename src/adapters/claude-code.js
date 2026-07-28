@@ -6,14 +6,33 @@ const path = require('path');
 const { EventEmitter } = require('events');
 
 const POLL_MS = 400;
-/** How long to keep looking for the transcript before giving up on this session. */
-const DISCOVERY_TIMEOUT_MS = 60_000;
+/** After this long, poll lazily — the transcript is clearly not imminent. */
+const EAGER_DISCOVERY_MS = 60_000;
+const LAZY_POLL_MS = 2000;
+/**
+ * When to admit we have not found a transcript. Discovery never stops: Claude
+ * Code writes the file on the first real prompt, not at startup, so a session
+ * left idle and picked up from a phone an hour later has no transcript until
+ * the moment someone types. Giving up on a timer left the activity feed
+ * permanently dead for exactly that case.
+ */
+const DISCOVERY_GRACE_MS = 5 * 60_000;
 /**
  * The session records its start time before spawning, so its own transcript is
  * always created afterwards. This tolerance only absorbs timestamp granularity —
  * making it generous would let a pre-existing transcript qualify as ours.
  */
 const BIRTHTIME_TOLERANCE_MS = 250;
+
+/**
+ * Prompts and replies are kept long enough to actually read back.
+ *
+ * Claude Code repaints its viewport in place rather than letting output scroll
+ * off, so a session accumulates no terminal scrollback at all — measured, not
+ * assumed. That makes this log the only record of the conversation a remote
+ * client can page back through, so it must not be a one-line summary.
+ */
+const TEXT_LIMIT = 4000;
 
 /**
  * Claude Code writes its transcript to ~/.claude/projects/<encoded cwd>/<session>.jsonl.
@@ -80,7 +99,7 @@ function mapEntry(entry) {
     const content = entry.message?.content;
     if (typeof content === 'string') {
       if (entry.isMeta) return null;
-      return { ...base, kind: 'prompt', text: content.slice(0, 400) };
+      return { ...base, kind: 'prompt', text: content.slice(0, TEXT_LIMIT) };
     }
     if (Array.isArray(content)) {
       const result = content.find((c) => c.type === 'tool_result');
@@ -111,7 +130,7 @@ function mapEntry(entry) {
       };
     }
     const text = content.find((c) => c.type === 'text' && c.text?.trim());
-    if (text) return { ...base, kind: 'message', text: text.text.trim().slice(0, 400) };
+    if (text) return { ...base, kind: 'message', text: text.text.trim().slice(0, TEXT_LIMIT) };
     return null;
   }
 
@@ -133,6 +152,8 @@ class ClaudeCodeFeed extends EventEmitter {
     this.offset = 0;
     this.remainder = '';
     this.stopped = false;
+    this.warned = false;
+    this.lazy = false;
     this.timer = setInterval(() => this.#poll(), POLL_MS);
     // Polling beats fs.watch here: the directory may not exist yet, and watch
     // semantics on Windows differ enough to be worth avoiding.
@@ -140,13 +161,20 @@ class ClaudeCodeFeed extends EventEmitter {
   }
 
   #discover() {
-    if (Date.now() - this.startedAt > DISCOVERY_TIMEOUT_MS) {
-      // Say so rather than going quiet: a viewer should know the activity feed
-      // is unavailable instead of reading "idle" as fact.
-      this.emit('unavailable', `no transcript appeared in ${this.dir}`);
-      this.stop();
-      return;
+    const waited = Date.now() - this.startedAt;
+    // Say so rather than going quiet — a viewer should know the feed has
+    // nothing yet instead of reading "idle" as fact — but keep looking.
+    if (waited > DISCOVERY_GRACE_MS && !this.warned) {
+      this.warned = true;
+      this.emit('unavailable', `no transcript yet in ${this.dir}`);
     }
+    if (waited > EAGER_DISCOVERY_MS && !this.lazy) {
+      this.lazy = true;
+      clearInterval(this.timer);
+      this.timer = setInterval(() => this.#poll(), LAZY_POLL_MS);
+      this.timer.unref?.();
+    }
+
     let names;
     try { names = fs.readdirSync(this.dir); } catch { return; }
 
@@ -170,6 +198,8 @@ class ClaudeCodeFeed extends EventEmitter {
     this.file = best.full;
     this.offset = 0;
     this.emit('transcript', this.file);
+    // A transcript that turns up after we complained retracts the complaint.
+    if (this.warned) this.emit('available', this.file);
   }
 
   #poll() {

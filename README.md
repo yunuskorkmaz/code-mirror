@@ -100,8 +100,10 @@ you edit a prompt without a mouse. Taps more than a few rows from the cursor are
 a prompt with history a long run of up-arrows would recall the previous command and throw your draft
 away. Press `tap:cursor` to switch back to sending real mouse clicks to the program.
 
-**Activity log.** `log` opens a list of what the agent has been doing — prompts, tools, results — so you
-can catch up without reading the whole terminal on a small screen.
+**`log` is the history.** Claude Code redraws its screen in place rather than letting output scroll off,
+so a Claude session has no terminal scrollback to swipe back through — there is genuinely nothing above
+the top of the screen. `log` shows the conversation as it was recorded: prompts, replies, tools and
+results, with times. `⇞`/`⇟` scroll a terminal that does keep history, such as a plain shell.
 
 ## Sharing a session
 

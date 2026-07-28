@@ -152,6 +152,9 @@ function cellSize() {
 function scrollToCursor() {
   if (!term || mode !== 'read') return;
   const buffer = term.buffer.active;
+  // Reading back through history is a deliberate act; do not drag the view back
+  // to the cursor every time the agent repaints its status line.
+  if (buffer.viewportY < buffer.baseY) return;
   const { w, h } = cellSize();
   const x = buffer.cursorX * w;
   const y = buffer.cursorY * h;
@@ -290,7 +293,10 @@ function applyViewport() {
   const vv = window.visualViewport;
   const height = vv ? vv.height : window.innerHeight;
   document.body.style.height = `${height}px`;
-  document.body.style.transform = vv && vv.offsetTop ? `translateY(${vv.offsetTop}px)` : '';
+  // Offset with `top`, not a transform: a transformed body becomes the
+  // containing block for every position:fixed descendant, which quietly
+  // relocates the log panel and the toast.
+  document.body.style.top = vv && vv.offsetTop ? `${vv.offsetTop}px` : '0px';
 
   const keyboardOpen = vv ? window.innerHeight - vv.height > 140 : false;
   document.body.classList.toggle('keys', keyboardOpen);
@@ -375,15 +381,29 @@ function summarise(e) {
   return (e.text || '').replace(/\s+/g, ' ');
 }
 
+/**
+ * The conversation history, oldest first.
+ *
+ * This is not a convenience view — for an agent session it is the *only* one.
+ * Claude Code repaints its viewport in place instead of letting output scroll
+ * off, so the terminal accumulates no scrollback and there is nothing to scroll
+ * back through. The transcript is what remembers.
+ */
 function renderHistory() {
   const box = $('events');
-  if (!events.length) { box.innerHTML = '<div class="empty">Nothing recorded yet.</div>'; return; }
-  box.innerHTML = events.slice(-80).reverse().map((e) => {
+  if (!events.length) {
+    box.innerHTML = session?.adapter
+      ? '<div class="empty">Nothing recorded yet.</div>'
+      : '<div class="empty">This session has no activity feed — scroll the terminal instead.</div>';
+    return;
+  }
+  box.innerHTML = events.map((e) => {
     const time = new Date(e.at).toTimeString().slice(0, 8);
     const cls = e.kind === 'tool-denied' ? 'denied' : e.kind === 'prompt' ? 'prompt' : '';
     return `<div class="ev"><time>${time}</time><span class="k ${cls}">${EVENT_LABEL[e.kind] || e.kind}</span>`
       + `<span class="d">${escapeHtml(summarise(e))}</span></div>`;
   }).join('');
+  box.scrollTop = box.scrollHeight;
 }
 
 // ------------------------------------------------------------ activity strip
@@ -517,6 +537,25 @@ for (const button of document.querySelectorAll('#keys button[data-special], #key
     if (chord) send(CHORDS[chord]());
     else send(special ? K.encodeSpecial(special, mods) : K.encodeChar(text, mods));
     consumeMods();
+  });
+}
+
+// Local scrollback movement — nothing is sent to the agent. A phone cannot rely
+// on a swipe reaching the right layer, and being unable to read back over what
+// the agent just did is worse than any missing key.
+for (const button of document.querySelectorAll('#keys button[data-scroll]')) {
+  button.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    if (!term) return;
+    const buffer = term.buffer.active;
+    // An agent that repaints in place leaves no scrollback, so say where the
+    // history actually is rather than moving nothing and looking broken.
+    if (buffer.baseY === 0) {
+      toast(session?.adapter ? 'no terminal history — “log” has the conversation' : 'nothing to scroll back to');
+      return;
+    }
+    const page = Math.max(1, term.rows - 2);
+    term.scrollLines(button.dataset.scroll === 'up' ? -page : page);
   });
 }
 
