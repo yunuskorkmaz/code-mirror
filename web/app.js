@@ -24,8 +24,18 @@ let retry = 0;
 let retryTimer = null;
 let lockHeld = false;
 let events = [];
-let suggestedResize = false;
 let pendingResize = null;
+/** The last geometry we asked for, so an unchanged view does not ask again. */
+let requestedGrid = null;
+/**
+ * Stage height with no on-screen keyboard.
+ *
+ * The session is sized against this rather than the live height. A keyboard is
+ * transient — reshaping the terminal every time it appears would reflow the
+ * agent's whole view in the middle of typing into it. What the keyboard does
+ * change is how many rows we *render*, which costs nothing.
+ */
+let fullStageHeight = 0;
 /** `hello` reports the client count before we are added, so 0 means nobody else. */
 let soleViewer = false;
 
@@ -295,7 +305,8 @@ function viewportGrid() {
   const scale = mode === 'read' ? 1 : REFERENCE_FONT / (term.options.fontSize || REFERENCE_FONT);
   const cellW = w * scale;
   const cellH = h * scale;
-  const visibleRows = Math.max(1, Math.floor(stageEl.clientHeight / cellH));
+  const height = fullStageHeight || stageEl.clientHeight;
+  const visibleRows = Math.max(1, Math.floor(height / cellH));
   // Extra rows only help where the view scrolls. In fit mode the whole grid is
   // scaled into the window, so a taller terminal would just shrink the text.
   const factor = mode === 'read' ? HISTORY_FACTOR : 1;
@@ -336,18 +347,20 @@ function resizeToViewport() {
  * reshaping it reflows their terminal too, and that is their call to share.
  */
 function maybeSuggestResize() {
-  if (suggestedResize || !session) return;
+  if (!session) return;
   const grid = viewportGrid();
   if (!grid) return;
   // Ignore a difference of a row or two; only reshape when it actually matters.
   const off = Math.abs(grid.cols - session.cols) > 2 || Math.abs(grid.rows - session.rows) > 2;
   if (!off) return;
-  suggestedResize = true;
+  // Rotating the device or resizing the window should re-fit; asking for the
+  // same geometry twice should not.
+  if (requestedGrid && requestedGrid.cols === grid.cols && requestedGrid.rows === grid.rows) return;
+  requestedGrid = { cols: grid.cols, rows: grid.rows };
 
   if (soleViewer) {
     control({ t: 'setsize', cols: grid.cols, rows: grid.rows });
-    const extra = grid.rows - grid.visibleRows;
-    toast(extra > 2 ? `sized to this screen, ${extra} rows of history above` : 'sized to this screen', 3600);
+    toast(`sized to this screen (${grid.cols}×${grid.rows})`, 3000);
     return;
   }
   toast('another viewer is attached — press “size” to reshape for everyone', 4200);
@@ -371,6 +384,12 @@ function applyViewport() {
 
   const keyboardOpen = vv ? window.innerHeight - vv.height > 140 : false;
   document.body.classList.toggle('keys', keyboardOpen);
+  // Remember the keyboard-free height; the session is sized against that so a
+  // keyboard appearing does not reflow the agent's view while you type into it.
+  if (!keyboardOpen) {
+    // Read after the class change so the key bar's own height is accounted for.
+    requestAnimationFrame(() => { if (stageEl.clientHeight) fullStageHeight = stageEl.clientHeight; });
+  }
   // A phone stays in read mode either way; only a desktop switches for the keyboard.
   if (!modePinnedByUser && !touch) setMode(keyboardOpen ? 'read' : 'fit');
   else layout();
@@ -572,7 +591,7 @@ function connect(id) {
       state = msg.state || null;
       events = msg.events || [];
       soleViewer = session.clients === 0;
-      suggestedResize = false;
+      requestedGrid = null;
       lockHeld = false;
       $('lock').textContent = 'lock';
       $('lock').classList.toggle('on', Boolean(session.lock));

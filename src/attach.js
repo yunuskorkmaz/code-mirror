@@ -19,11 +19,23 @@ function parseDetachKey(spec) {
 const keyName = (code) => (code === 0x1c ? 'Ctrl-\\' : `Ctrl-${String.fromCharCode(code + 64)}`);
 
 /**
+ * How much taller than this window the session is made.
+ *
+ * A terminal only accumulates scrollback for what overflows it, and an agent
+ * repaints its frame rather than scrolling content off, so a session exactly as
+ * tall as the window leaves nothing to scroll back through. A little overshoot
+ * spills each repaint into the terminal's own history. Much more than this and
+ * the agent's input box — pinned to the bottom of the session — drifts below a
+ * bank of blank rows.
+ */
+const HISTORY_FACTOR = 1.25;
+
+/**
  * Mirror a session into this terminal. Output is written verbatim and every
  * keystroke is forwarded, so this terminal is a peer of the browser view and of
  * whichever terminal started the session — not a read-only tail.
  */
-function attach({ id, detachKey, readOnly = false } = {}) {
+function attach({ id, detachKey, readOnly = false, keepSize = false } = {}) {
   const { host, port } = config.endpoint();
   const detach = parseDetachKey(detachKey);
   const stdin = process.stdin;
@@ -60,10 +72,28 @@ function attach({ id, detachKey, readOnly = false } = {}) {
 
   // Ctrl-C belongs to the remote session, not to this client.
   const swallowSigint = () => {};
+
+  let peers = 1;
+
+  /**
+   * Take the session's shape when nobody else is watching.
+   *
+   * There is no button in a terminal, and typing a resize command by hand to
+   * make a session fit the window you are already sitting in is not a thing
+   * anyone should have to do. With another client attached this stays put: one
+   * PTY means reshaping it reflows their view too.
+   */
+  const claimSize = () => {
+    if (keepSize || readOnly || peers > 1 || ws.readyState !== WebSocket.OPEN) return;
+    const cols = stdout.columns || 120;
+    const rows = Math.max(10, Math.ceil((stdout.rows || 32) * HISTORY_FACTOR));
+    ws.send(JSON.stringify({ t: 'setsize', cols, rows }));
+  };
+
   const onResize = () => {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ t: 'resize', cols: stdout.columns, rows: stdout.rows }));
-    }
+    if (ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ t: 'resize', cols: stdout.columns, rows: stdout.rows }));
+    claimSize();
   };
 
   ws.on('open', () => {
@@ -89,9 +119,13 @@ function attach({ id, detachKey, readOnly = false } = {}) {
     try { msg = JSON.parse(data.toString('utf8')); } catch { return; }
     if (msg.t === 'exit') finish(`session exited (code ${msg.code})`, msg.code || 0);
     else if (msg.t === 'refused') stdout.write(`\r\n\x1b[2minput refused — ${msg.reason}\x1b[0m\r\n`);
+    else if (msg.t === 'peers') peers = msg.n;
     else if (msg.t === 'hello') {
       const mode = msg.role === 'viewer' ? ' — read-only' : '';
       stdout.write(`\x1b[2mattached to ${msg.session.name} (${msg.session.id})${mode} — ${keyName(detach)} to detach\x1b[0m\r\n`);
+      // `hello` counts the clients already attached, so zero means we are alone.
+      peers = msg.session.clients + 1;
+      claimSize();
     }
   });
 

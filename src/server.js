@@ -214,6 +214,16 @@ function startServer({ host = config.DEFAULT_HOST, port = config.DEFAULT_PORT, d
       return sendJson(res, 200, { ok: true, session: session.id });
     }
 
+    const sizeMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/size$/);
+    if (sizeMatch && req.method === 'POST') {
+      const session = registry.find(decodeURIComponent(sizeMatch[1]));
+      if (!session) return sendJson(res, 404, { error: 'no such session' });
+      let body;
+      try { body = await readBody(req); } catch { return sendJson(res, 400, { error: 'bad body' }); }
+      session.resize(body.cols, body.rows);
+      return sendJson(res, 200, { session: session.toJSON() });
+    }
+
     const eventsMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/events$/);
     if (eventsMatch && req.method === 'GET') {
       const session = registry.find(decodeURIComponent(eventsMatch[1]));

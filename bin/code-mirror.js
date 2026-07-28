@@ -21,6 +21,7 @@ const USAGE = `code-mirror — mirror a live Claude Code session to other device
   code-mirror web                                       print the browser URL
   code-mirror stop                                      stop the daemon and its sessions
   code-mirror autostart [--remove]                      start the daemon at Windows logon
+  code-mirror resize <id|name> [<cols>x<rows>]          reshape a session (default: this terminal)
   code-mirror events <id|name>                          recent activity and current state
   code-mirror hooks                                     print the Claude Code hook config to install
 
@@ -34,6 +35,11 @@ new options
 attach options
   --detach-key <k>  e.g. ctrl-] (default: ctrl-\\)
   --read-only       watch without being able to type
+  --keep-size       do not reshape the session to this window
+
+  Attaching alone reshapes the session to fit this terminal, a little taller so
+  that repaints spill into its scrollback. With another client attached it is
+  left alone; use "code-mirror resize" when you mean to reshape it for everyone.
 
 notifications
   code-mirror notify --test                             push a test notification to subscribers
@@ -254,6 +260,21 @@ function cmdAutostart(flags) {
   process.stdout.write('remove it with: code-mirror autostart --remove\n');
 }
 
+/**
+ * Reshape a session from the command line. `attach` already does this when it is
+ * the only client; this is for the case where someone else is watching, or where
+ * a specific geometry is wanted.
+ */
+async function cmdResize(name, spec) {
+  const size = spec
+    ? parseSize(spec)
+    // Match `attach`: a little taller than the window, so repaints spill into
+    // this terminal's scrollback instead of being redrawn over.
+    : { cols: process.stdout.columns || 120, rows: Math.max(10, Math.ceil((process.stdout.rows || 32) * 1.25)) };
+  const { session } = await api('POST', `/api/sessions/${encodeURIComponent(name)}/size`, size);
+  process.stdout.write(`${session.name} is now ${session.cols}x${session.rows}\n`);
+}
+
 async function cmdEvents(name) {
   const { events, state } = await api('GET', `/api/sessions/${encodeURIComponent(name)}/events`);
   const detail = [state.tool, state.detail].filter(Boolean).join(' ');
@@ -301,13 +322,22 @@ async function main() {
       const { sessions } = await api('GET', '/api/sessions');
       const target = sessions.find((s) => s.id === positionals[0] || s.name === positionals[0]);
       if (!target) die(`no such session: ${positionals[0]}`);
-      return attach({ id: target.id, detachKey: flags['detach-key'], readOnly: Boolean(flags['read-only']) });
+      return attach({
+        id: target.id,
+        detachKey: flags['detach-key'],
+        readOnly: Boolean(flags['read-only']),
+        keepSize: Boolean(flags['keep-size']),
+      });
     }
     case 'kill': {
       if (!positionals[0]) die('kill needs a session id or name');
       await api('DELETE', `/api/sessions/${encodeURIComponent(positionals[0])}`);
       process.stdout.write(`killed ${positionals[0]}\n`);
       return;
+    }
+    case 'resize': {
+      if (!positionals[0]) die('resize needs a session id or name');
+      return cmdResize(positionals[0], positionals[1]);
     }
     case 'events': {
       if (!positionals[0]) die('events needs a session id or name');
