@@ -252,18 +252,23 @@ function setMode(next, byUser = false) {
 }
 
 /**
- * How many screenfuls of history the session is sized to hold.
+ * How much taller than the visible area the session is made.
  *
- * Overridable with `?history=N` because the cost is real: the agent repaints
- * every row it owns, so a taller terminal is proportionally more bytes on every
- * frame. Four screens is comfortable over wifi; drop it on a slow link, raise it
- * when reading back matters more than latency.
+ * Only a little. The overshoot is what makes each repaint overflow the view and
+ * spill into scrollback, but the agent pins its input box to the *bottom of the
+ * session*, so overshooting hard leaves a gap of blank rows between the
+ * conversation and the prompt — the input ends up alone at the bottom of the
+ * screen with nothing above it. A small margin accumulates history steadily and
+ * keeps the layout looking like a terminal of this size.
+ *
+ * Overridable with `?history=N`; raising it trades that layout for deeper
+ * scrollback, and costs bytes too, since the agent redraws every row it owns.
  */
 const HISTORY_FACTOR = clampFactor(new URL(location.href).searchParams.get('history'));
 
 function clampFactor(raw) {
   const n = Number(raw);
-  return Number.isFinite(n) && n >= 1 ? Math.min(n, 12) : 4;
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, 12) : 1.25;
 }
 
 /**
@@ -282,10 +287,12 @@ const REFERENCE_FONT = 15;
 function viewportGrid() {
   const { w, h } = cellSize();
   if (!w || !h) return null;
-  // Cell size scales linearly with the font, so derive the reference cell
-  // rather than re-rendering. Sizing off the fit-mode font would be circular:
-  // that font was itself chosen to make the current grid fit.
-  const scale = REFERENCE_FONT / (term.options.fontSize || REFERENCE_FONT);
+  // In read mode the rendered font is already the one we want to measure. In fit
+  // mode it is not: that font was chosen to make the current grid fit, so using
+  // it would be circular. Cell size scales linearly, so derive the reference
+  // cell instead of re-rendering. Measuring at the wrong font is what left a
+  // strip of unused screen down the right-hand side.
+  const scale = mode === 'read' ? 1 : REFERENCE_FONT / (term.options.fontSize || REFERENCE_FONT);
   const cellW = w * scale;
   const cellH = h * scale;
   const visibleRows = Math.max(1, Math.floor(stageEl.clientHeight / cellH));
@@ -293,8 +300,8 @@ function viewportGrid() {
   // scaled into the window, so a taller terminal would just shrink the text.
   const factor = mode === 'read' ? HISTORY_FACTOR : 1;
   return {
-    cols: clamp(Math.floor(stageEl.clientWidth / cellW), 40, 400),
-    rows: clamp(visibleRows * factor, 10, 400),
+    cols: clamp(Math.round(stageEl.clientWidth / cellW), 40, 400),
+    rows: clamp(Math.ceil(visibleRows * factor), 10, 400),
     visibleRows,
   };
 }
