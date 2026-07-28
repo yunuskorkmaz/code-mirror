@@ -72,10 +72,18 @@ client is attached to the session and the snapshot requested in one synchronous 
 queued until the snapshot has been sent. Reordering any of this reintroduces silent input loss that
 surfaces only as flaky tests.
 
-**Size policy is pinned by default.** A session keeps the geometry it was created with; small clients
-scale the rendering down (CSS `transform`) instead of reflowing the PTY. `--follow` opts into tmux's
-shrink-to-smallest behaviour. Do not make follow the default — a phone attaching would wreck the
-desktop's TUI.
+**Size policy is pinned, but a sole client reshapes the session to its own screen.** A session keeps the
+geometry it was created with while anyone else is watching, because there is one PTY and reflowing it
+reflows their terminal too. When the connecting client is the only one, it takes the session's shape —
+a phone gets a phone-shaped terminal, a desktop a desktop-shaped one, and neither is left staring at
+the other's geometry. `--follow` still opts into tmux's shrink-to-smallest for multi-client sessions.
+
+**Terminal scrollback exists only when the client is shorter than the frame the agent draws.** Measured
+by replaying one captured stream into two terminals: 42×136 gave `baseY` 0, the same bytes in 42×12 gave
+2000. This is why `code-mirror attach` scrolls back indefinitely — the desktop window is shorter than
+the session, so every frame overflows into the terminal's own scrollback — while the browser, whose
+xterm must match the PTY exactly for cursor addressing to land right, accumulates none. The browser's
+history therefore comes from grid height (`HISTORY_FACTOR`), not scrollback.
 
 **There is no authentication by default.** This is a decision, not an oversight: the daemon is on
 loopback and reached over SSH. An optional `--token` exists for binding beyond loopback. Do not add

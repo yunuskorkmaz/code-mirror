@@ -157,8 +157,10 @@ is what makes everything else work; see `docs/ARCHITECTURE.md`.
 | `--cwd <path>` | working directory for the agent |
 | `-- <cmd> [args]` | mirror something other than `claude` |
 
-By default a session keeps the size it was created with, and small screens scale the view to fit rather
-than reflowing it — so a phone attaching does not rearrange the TUI on your desktop.
+If you are the only one connected, the session takes the shape of your screen — connect from the desktop
+and it is desktop-shaped, connect from the phone and it is phone-shaped. While someone else is attached
+it keeps its geometry instead, since there is one terminal and reshaping it reflows their view too;
+`size` does it explicitly when you mean to.
 
 ## Development
 

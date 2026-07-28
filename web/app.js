@@ -202,6 +202,8 @@ function layout() {
     return;
   }
 
+  maybeSuggestResize();
+
   const availW = stageEl.clientWidth - 8;
   const availH = stageEl.clientHeight - 8;
   if (availW <= 0 || availH <= 0) return;
@@ -258,13 +260,25 @@ function clampFactor(raw) {
  * on the same PTY, an agent does not). Making the terminal taller than the
  * screen keeps that history inside the frame, where it can simply be scrolled.
  */
+/** The font a grid should be sized for, independent of any fit-mode scaling. */
+const REFERENCE_FONT = 15;
+
 function viewportGrid() {
   const { w, h } = cellSize();
   if (!w || !h) return null;
-  const visibleRows = Math.max(1, Math.floor(stageEl.clientHeight / h));
+  // Cell size scales linearly with the font, so derive the reference cell
+  // rather than re-rendering. Sizing off the fit-mode font would be circular:
+  // that font was itself chosen to make the current grid fit.
+  const scale = REFERENCE_FONT / (term.options.fontSize || REFERENCE_FONT);
+  const cellW = w * scale;
+  const cellH = h * scale;
+  const visibleRows = Math.max(1, Math.floor(stageEl.clientHeight / cellH));
+  // Extra rows only help where the view scrolls. In fit mode the whole grid is
+  // scaled into the window, so a taller terminal would just shrink the text.
+  const factor = mode === 'read' ? HISTORY_FACTOR : 1;
   return {
-    cols: clamp(Math.floor(stageEl.clientWidth / w), 40, 400),
-    rows: clamp(visibleRows * HISTORY_FACTOR, 24, 400),
+    cols: clamp(Math.floor(stageEl.clientWidth / cellW), 40, 400),
+    rows: clamp(visibleRows * factor, 10, 400),
     visibleRows,
   };
 }
@@ -291,29 +305,29 @@ function resizeToViewport() {
 }
 
 /**
- * A desktop-shaped session on a phone means panning sideways to read every line,
- * which is not a terminal experience. If nobody else is watching, reshape it to
- * the phone automatically — there is no one for the reflow to disturb.
+ * When you are the only client, the session is your terminal, so it takes the
+ * shape of your screen — a phone gets a phone-shaped session, a desktop gets a
+ * desktop-shaped one, and neither inherits the other's geometry.
  *
- * With other viewers attached it stays a suggestion, because their terminal
- * would reflow too.
+ * With someone else attached it stays a suggestion instead: there is one PTY, so
+ * reshaping it reflows their terminal too, and that is their call to share.
  */
 function maybeSuggestResize() {
-  // Gated on the situation, not on the device: this only runs in read mode, and
-  // read mode means the view cannot show the session without panning.
-  if (suggestedResize || !session || mode !== 'read') return;
-  if (screenEl.offsetWidth <= stageEl.clientWidth * 1.15) return;
+  if (suggestedResize || !session) return;
+  const grid = viewportGrid();
+  if (!grid) return;
+  // Ignore a difference of a row or two; only reshape when it actually matters.
+  const off = Math.abs(grid.cols - session.cols) > 2 || Math.abs(grid.rows - session.rows) > 2;
+  if (!off) return;
   suggestedResize = true;
 
   if (soleViewer) {
-    const grid = viewportGrid();
-    if (grid) {
-      control({ t: 'setsize', cols: grid.cols, rows: grid.rows });
-      toast(`fitted to this screen, with ${grid.rows - grid.visibleRows} rows of history above`, 3800);
-    }
+    control({ t: 'setsize', cols: grid.cols, rows: grid.rows });
+    const extra = grid.rows - grid.visibleRows;
+    toast(extra > 2 ? `sized to this screen, ${extra} rows of history above` : 'sized to this screen', 3600);
     return;
   }
-  toast('wider than this screen — “size” fits the session to it', 4200);
+  toast('another viewer is attached — press “size” to reshape for everyone', 4200);
 }
 
 // ------------------------------------------------------- keyboard-aware sizing
