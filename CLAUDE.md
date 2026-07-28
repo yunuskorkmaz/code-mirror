@@ -118,6 +118,19 @@ sessions in one directory from latching onto the same file.
 agent-agnostic — it is just `argv`. Adding an adapter abstraction below the event layer would be an
 empty one.
 
+**The daemon declares the terminal's capabilities instead of forwarding what it inherited**
+(`colourEnv()` in `src/session.js`). Every client is xterm.js, which does truecolor, but an agent left
+to probe its environment gets this wrong in both directions: the logon task supplies no terminal
+environment, and a daemon started from a piped shell inherits `NO_COLOR=1`. Either way the agent renders
+in a single colour — and a menu's selected row is marked with background colour 16, so the selection is
+drawn but invisible, which reads as "I cannot tell which item is selected". An inherited `NO_COLOR`
+describes where the *daemon's* output goes, not the PTY it creates, so it is dropped; a per-session
+`env` override still wins.
+
+**The terminal background is deliberately not near-black** (`web/app.js` theme). Background colour 16 is
+`#000000`, so against a near-black background the highlighted row looks identical to the others even
+once colour is working.
+
 **Claude Code's session-nesting env markers are stripped before spawning** (`NESTING_MARKERS` in
 `src/session.js`). If the daemon was itself launched from inside a Claude Code session it inherits
 `CLAUDE_CODE_CHILD_SESSION`, and the agent then disables transcript writing — which would silently
@@ -172,9 +185,15 @@ browser for the gesture and lost momentum, bounce and two-axis panning; `overflo
 gives all three for free, and xterm's own viewport keeps handling scrollback underneath it.
 
 **`setsize` reshapes the session; `resize` only reports a client's geometry.** The `size` button is the
-honest answer to "it does not fill my phone" — it makes the PTY the size of the phone. That reflows the
-terminal for every viewer, so it is a deliberate button, never something that happens when a phone
-connects, and `refusalFor()` blocks read-only clients from it. The UI waits for the server's `resized`
+honest answer to "it does not fill my phone" — it makes the PTY the size of the phone, and
+`refusalFor()` blocks read-only clients from it. It happens automatically in exactly one case: read mode
+(which by definition means the view cannot show the session without panning) with **no other client
+attached**, where there is nobody for the reflow to disturb. With another viewer present it stays a
+suggestion.
+
+**Tap-to-move is off by default.** It works by sending arrow keys, and in an agent TUI the arrows are
+usually driving something — a slash-command menu, prompt history, the mode picker. A stray tap then
+moves the selection rather than the cursor, which reads as the session ignoring what you type. The UI waits for the server's `resized`
 frame before reporting success, so an older daemon or a refusal cannot be announced as a resize.
 
 The key bar is a single scrollable row ordered by how often an agent session needs each key, not

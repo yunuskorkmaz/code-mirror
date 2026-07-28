@@ -83,8 +83,13 @@ own, so it has momentum and works in both directions; dragging up and down insid
 through scrollback.
 
 **`size` makes the session fit your phone.** A desktop-sized terminal will always need panning on a
-phone. `size` reshapes the session itself to your screen — that is the real fix, and it is a button
-rather than automatic because it reflows the terminal for everyone else watching too.
+phone. `size` reshapes the session itself to your screen — that is the real fix. If nobody else is
+attached it happens by itself, since there is no one for the reflow to disturb; with another viewer
+watching it waits for you to press the button.
+
+**Tap-to-move is off until you ask for it.** `tap` turns it on. It moves the cursor by sending arrow
+keys, which is what you want in a long prompt and not what you want while a menu is open — there the
+arrows belong to the menu.
 
 **The keyboard does not cover what you are typing.** The layout tracks the visual viewport, so the
 terminal and key bar sit above the keyboard rather than under it, and the view follows the cursor. `⌨`

@@ -26,6 +26,8 @@ let lockHeld = false;
 let events = [];
 let suggestedResize = false;
 let pendingResize = null;
+/** `hello` reports the client count before we are added, so 0 means nobody else. */
+let soleViewer = false;
 
 /** Sticky modifiers: a phone keyboard has no Ctrl or Alt to hold down. */
 const mods = { ctrl: false, alt: false, shift: false };
@@ -46,10 +48,15 @@ let mode = touch ? 'read' : 'fit';
 let modePinnedByUser = false;
 
 /**
- * On a phone a tap should place the cursor, which is what a finger is for. With
- * a real mouse the TUI's own mouse handling is more useful, so leave it alone.
+ * Off by default, including on phones.
+ *
+ * Tap-to-move works by sending arrow keys, and in an agent TUI the arrows are
+ * usually navigating something — a slash-command menu, the prompt history, a
+ * mode picker. A stray tap then moves the selection instead of the cursor, which
+ * reads as the session ignoring what you type. It stays available for editing a
+ * long prompt, but it has to be asked for.
  */
-let tapToMove = touch;
+let tapToMove = false;
 
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const setStatus = (text, cls = '') => { statusEl.textContent = text; statusEl.className = cls; };
@@ -113,7 +120,10 @@ function buildTerminal() {
     cursorBlink: true,
     allowProposedApi: true,
     scrollback: 5000,
-    theme: { background: '#0b0d10', foreground: '#d7dde4', cursor: '#6ea8fe' },
+    // Deliberately not near-black. Agent menus mark the selected row with
+    // background colour 16 (#000000), which against a near-black terminal
+    // background is invisible — the row is highlighted and looks identical.
+    theme: { background: '#12181f', foreground: '#d7dde4', cursor: '#6ea8fe' },
   });
   fitAddon = new FitAddon.FitAddon();
   term.loadAddon(fitAddon);
@@ -243,14 +253,30 @@ function resizeToViewport() {
   };
 }
 
+/**
+ * A desktop-shaped session on a phone means panning sideways to read every line,
+ * which is not a terminal experience. If nobody else is watching, reshape it to
+ * the phone automatically — there is no one for the reflow to disturb.
+ *
+ * With other viewers attached it stays a suggestion, because their terminal
+ * would reflow too.
+ */
 function maybeSuggestResize() {
-  if (suggestedResize || !touch || !session) return;
-  const { w } = cellSize();
-  if (!w) return;
-  if (screenEl.offsetWidth > stageEl.clientWidth * 1.6) {
-    suggestedResize = true;
-    toast('wider than this screen — “size” fits the session to it', 4200);
+  // Gated on the situation, not on the device: this only runs in read mode, and
+  // read mode means the view cannot show the session without panning.
+  if (suggestedResize || !session || mode !== 'read') return;
+  if (screenEl.offsetWidth <= stageEl.clientWidth * 1.15) return;
+  suggestedResize = true;
+
+  if (soleViewer) {
+    const grid = viewportGrid();
+    if (grid) {
+      control({ t: 'setsize', cols: grid.cols, rows: grid.rows });
+      toast(`fitted the session to this screen (${grid.cols}×${grid.rows})`, 3600);
+    }
+    return;
   }
+  toast('wider than this screen — “size” fits the session to it', 4200);
 }
 
 // ------------------------------------------------------- keyboard-aware sizing
@@ -428,6 +454,8 @@ function connect(id) {
       session = msg.session;
       state = msg.state || null;
       events = msg.events || [];
+      soleViewer = session.clients === 0;
+      suggestedResize = false;
       lockHeld = false;
       $('lock').textContent = 'lock';
       $('lock').classList.toggle('on', Boolean(session.lock));

@@ -8,8 +8,40 @@ const path = require('path');
 
 const { mapEntry, describeTool, ClaudeCodeFeed, projectDir } = require('../src/adapters/claude-code');
 const { EventLog, IDLE_AFTER_MS } = require('../src/events');
+const { agentEnv, NESTING_MARKERS } = require('../src/session');
 
 const entry = (extra) => ({ uuid: 'u1', timestamp: '2026-07-28T09:25:04.380Z', ...extra });
+
+test('the agent environment declares the terminal we actually provide', () => {
+  const env = agentEnv();
+
+  // Every client is xterm.js. Left to probe its environment — and the logon
+  // task provides none — the agent renders in one colour, which makes a menu's
+  // selected row indistinguishable from the rest of the list.
+  assert.strictEqual(env.TERM, 'xterm-256color');
+  assert.strictEqual(env.COLORTERM, 'truecolor');
+  assert.strictEqual(env.FORCE_COLOR, '3');
+
+  // Nesting markers would make the agent stop writing the transcript the event
+  // layer reads.
+  for (const marker of NESTING_MARKERS) assert.strictEqual(env[marker], undefined, marker);
+
+  // An inherited NO_COLOR describes where the daemon's own output goes — a pipe
+  // or a CI log — not the terminal handed to the agent, so it is dropped.
+  process.env.NO_COLOR = '1';
+  try {
+    assert.strictEqual(agentEnv().NO_COLOR, undefined, 'inherited NO_COLOR reached the agent');
+    assert.strictEqual(agentEnv().FORCE_COLOR, '3');
+  } finally {
+    delete process.env.NO_COLOR;
+  }
+
+  // A per-session choice is about this terminal, so it still wins.
+  assert.strictEqual(agentEnv({ FORCE_COLOR: '0' }).FORCE_COLOR, '0');
+  const plain = agentEnv({ NO_COLOR: '1' });
+  assert.strictEqual(plain.NO_COLOR, '1');
+  assert.strictEqual(plain.FORCE_COLOR, undefined);
+});
 
 test('transcript entries map to activity events', () => {
   const toolUse = mapEntry(entry({

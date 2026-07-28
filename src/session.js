@@ -33,9 +33,32 @@ const NESTING_MARKERS = [
   'CLAUDE_CODE_SSE_PORT',
 ];
 
-function agentEnv(extra) {
+/**
+ * The daemon owns the terminal, so it declares that terminal's capabilities
+ * rather than passing on whatever environment it happened to inherit.
+ *
+ * Every client is xterm.js, which does 24-bit colour. An agent left to probe
+ * its environment gets this wrong in both directions: a daemon started from the
+ * logon task has no terminal environment at all, and a daemon started from a
+ * piped shell inherits `NO_COLOR=1`. Either way the agent renders in one
+ * colour, and a menu's selected row becomes indistinguishable from the rest of
+ * the list — the selection is drawn, just invisibly.
+ *
+ * An inherited `NO_COLOR` describes where the *daemon's own* output goes, not
+ * the PTY it creates, so it is dropped. Only a per-session choice suppresses
+ * colour, because that one is about this terminal.
+ */
+function colourEnv(env, extra) {
+  if (extra.NO_COLOR) return;
+  delete env.NO_COLOR;
+  if (!extra.COLORTERM) env.COLORTERM = 'truecolor';
+  if (!extra.FORCE_COLOR) env.FORCE_COLOR = '3';
+}
+
+function agentEnv(extra = {}) {
   const env = { ...process.env, ...extra, TERM: 'xterm-256color' };
   for (const key of NESTING_MARKERS) delete env[key];
+  colourEnv(env, extra);
   return env;
 }
 
@@ -266,4 +289,4 @@ class Session extends EventEmitter {
   }
 }
 
-module.exports = { Session, MIN_COLS, MIN_ROWS };
+module.exports = { Session, MIN_COLS, MIN_ROWS, agentEnv, NESTING_MARKERS };
