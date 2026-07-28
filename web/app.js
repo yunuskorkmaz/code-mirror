@@ -233,8 +233,20 @@ function setMode(next, byUser = false) {
   layout();
 }
 
-/** Rows of history to keep beyond what the screen shows. */
-const HISTORY_FACTOR = 4;
+/**
+ * How many screenfuls of history the session is sized to hold.
+ *
+ * Overridable with `?history=N` because the cost is real: the agent repaints
+ * every row it owns, so a taller terminal is proportionally more bytes on every
+ * frame. Four screens is comfortable over wifi; drop it on a slow link, raise it
+ * when reading back matters more than latency.
+ */
+const HISTORY_FACTOR = clampFactor(new URL(location.href).searchParams.get('history'));
+
+function clampFactor(raw) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, 12) : 4;
+}
 
 /**
  * The grid to give the session for this screen: wide enough to need no sideways

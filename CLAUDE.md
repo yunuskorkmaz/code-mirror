@@ -117,9 +117,15 @@ Claude Code redraws its whole frame each time (13 frames of 24 rows produced 315
 the top. ConPTY only forwards what the application draws, so the scrolled-off lines a desktop console
 would keep never reach us at all. `useConptyDll` does not change this.
 
+Confirmed with a conversation rather than one long reply — Claude Code collapses long output, so a
+single big answer never overflows the frame and proves nothing. Five separate turns in a 24-row session
+still left `historyLines` at 0.
+
 The fix is therefore not a scrolling mechanism but geometry: `viewportGrid()` sizes the session
 `HISTORY_FACTOR`× taller than the visible rows, so earlier output stays inside the grid where it can
-simply be scrolled to. Width still matches the screen, so nothing pans sideways.
+simply be scrolled to. Width still matches the screen, so nothing pans sideways. The factor is
+overridable with `?history=N` because the agent repaints every row it owns — a taller terminal costs
+proportionally more bytes per frame, which matters on a phone link.
 
 This means two different things can hold history, and both must work: a shell keeps it in xterm's
 scrollback (`baseY > 0`), an agent keeps it in the off-screen part of the grid (`stage.scrollHeight >
