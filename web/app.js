@@ -24,22 +24,26 @@ let retry = 0;
 let retryTimer = null;
 let lockHeld = false;
 let events = [];
+let suggestedResize = false;
+let pendingResize = null;
 
 /** Sticky modifiers: a phone keyboard has no Ctrl or Alt to hold down. */
 const mods = { ctrl: false, alt: false, shift: false };
 const locked = { ctrl: false, alt: false, shift: false };
 
-/**
- * `fit` scales the whole grid into the viewport; `read` keeps a legible font and
- * pans instead. With the keyboard up, fitting would shrink the text to nothing,
- * so the mode switches automatically and switches back when the keyboard goes.
- */
-let mode = 'fit';
-let modePinnedByUser = false;
-let pan = { x: 0, y: 0 };
-
 const touch = matchMedia('(pointer: coarse)').matches;
 if (touch) document.body.classList.add('touch');
+
+/**
+ * `fit` scales the whole grid into the viewport; `read` keeps a legible font and
+ * lets the stage scroll.
+ *
+ * Phones default to `read`. Fitting a wide session into a portrait screen leaves
+ * a letterboxed strip of unreadable text with nothing to scroll — the grid is
+ * already fully visible, just too small to use.
+ */
+let mode = touch ? 'read' : 'fit';
+let modePinnedByUser = false;
 
 /**
  * On a phone a tap should place the cursor, which is what a finger is for. With
@@ -53,18 +57,20 @@ const withToken = (url) => { if (token) url.searchParams.set('token', token); re
 const escapeHtml = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
 let toastTimer = null;
-function toast(text) {
+function toast(text, ms = 2600) {
   const el = $('toast');
   el.textContent = text;
   el.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('on'), 2600);
+  toastTimer = setTimeout(() => el.classList.remove('on'), ms);
 }
 
 function send(data) {
   if (!data) return;
   if (socket?.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
 }
+
+const control = (msg) => { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg)); };
 
 // ---------------------------------------------------------------- modifiers
 
@@ -120,39 +126,33 @@ function buildTerminal() {
     consumeMods();
   });
 
-  term.onCursorMove(() => { if (mode === 'read') panToCursor(); });
+  term.onCursorMove(() => { if (mode === 'read') scrollToCursor(); });
 }
 
 /** Cell size measured from the rendered grid rather than xterm internals. */
 function cellSize() {
-  const w = screenEl.offsetWidth / (term.cols || 1);
-  const h = screenEl.offsetHeight / (term.rows || 1);
-  return { w, h };
+  return { w: screenEl.offsetWidth / (term.cols || 1), h: screenEl.offsetHeight / (term.rows || 1) };
 }
 
-function applyPan() {
-  screenEl.style.transform = `translate(${-pan.x}px, ${-pan.y}px)`;
-}
-
-function clampPan() {
-  pan.x = clamp(pan.x, 0, Math.max(0, screenEl.offsetWidth - stageEl.clientWidth));
-  pan.y = clamp(pan.y, 0, Math.max(0, screenEl.offsetHeight - stageEl.clientHeight));
-}
-
-/** Keep the cursor on screen — the whole point of read mode. */
-function panToCursor() {
+/**
+ * Keep the cursor in view. Scrolling the stage natively rather than translating
+ * the grid is what lets a finger drag work at all — the browser owns the
+ * gesture, so momentum, bounce and two-axis panning come for free.
+ */
+function scrollToCursor() {
   if (!term || mode !== 'read') return;
   const buffer = term.buffer.active;
   const { w, h } = cellSize();
   const x = buffer.cursorX * w;
-  const y = (buffer.cursorY + buffer.baseY - buffer.viewportY) * h;
-  const margin = 2;
-  if (x - pan.x < w * margin) pan.x = Math.max(0, x - w * margin);
-  if (x - pan.x > stageEl.clientWidth - w * (margin + 1)) pan.x = x - stageEl.clientWidth + w * (margin + 1);
-  if (y - pan.y < h) pan.y = Math.max(0, y - h);
-  if (y - pan.y > stageEl.clientHeight - h * 2) pan.y = y - stageEl.clientHeight + h * 2;
-  clampPan();
-  applyPan();
+  const y = buffer.cursorY * h;
+  const padX = w * 3;
+  const padY = h * 2;
+
+  if (x < stageEl.scrollLeft + padX) stageEl.scrollLeft = Math.max(0, x - padX);
+  else if (x > stageEl.scrollLeft + stageEl.clientWidth - padX) stageEl.scrollLeft = x - stageEl.clientWidth + padX;
+
+  if (y < stageEl.scrollTop + padY) stageEl.scrollTop = Math.max(0, y - padY);
+  else if (y > stageEl.scrollTop + stageEl.clientHeight - padY) stageEl.scrollTop = y - stageEl.clientHeight + padY;
 }
 
 function layout() {
@@ -164,9 +164,7 @@ function layout() {
     screenEl.style.width = `${stageEl.clientWidth}px`;
     screenEl.style.height = `${stageEl.clientHeight}px`;
     fitAddon.fit();
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ t: 'resize', cols: term.cols, rows: term.rows }));
-    }
+    control({ t: 'resize', cols: term.cols, rows: term.rows });
     return;
   }
 
@@ -176,12 +174,10 @@ function layout() {
   term.resize(session.cols, session.rows);
 
   if (mode === 'read') {
-    // Legibility wins over seeing everything: fix the font and pan.
-    term.options.fontSize = touch ? 13 : 14;
-    pan = { x: pan.x, y: pan.y };
-    clampPan();
-    applyPan();
-    panToCursor();
+    // Legibility wins over seeing everything; the stage scrolls instead.
+    term.options.fontSize = touch ? 14 : 15;
+    scrollToCursor();
+    maybeSuggestResize();
     return;
   }
 
@@ -211,8 +207,50 @@ function setMode(next, byUser = false) {
   mode = next;
   $('mode').textContent = next === 'read' ? 'fit' : 'read';
   $('mode').classList.toggle('on', next === 'read');
-  pan = { x: 0, y: 0 };
+  stageEl.scrollLeft = 0;
+  stageEl.scrollTop = 0;
   layout();
+}
+
+/** How many cells of the current font actually fit on this screen. */
+function viewportGrid() {
+  const { w, h } = cellSize();
+  if (!w || !h) return null;
+  return {
+    cols: clamp(Math.floor(stageEl.clientWidth / w), 40, 400),
+    rows: clamp(Math.floor(stageEl.clientHeight / h), 10, 200),
+  };
+}
+
+/**
+ * The honest fix for "it does not fill my phone" is to make the session the size
+ * of the phone. That reflows the terminal for everyone watching, so it is an
+ * explicit button rather than something that happens when a phone connects.
+ */
+function resizeToViewport() {
+  const grid = viewportGrid();
+  if (!grid || !session) return;
+  if (grid.cols === session.cols && grid.rows === session.rows) { toast('already this size'); return; }
+  control({ t: 'setsize', cols: grid.cols, rows: grid.rows });
+
+  // Confirm from the server's `resized` frame rather than announcing success
+  // optimistically: an older daemon, or a refusal, would otherwise be reported
+  // as a resize that never happened.
+  clearTimeout(pendingResize?.timer);
+  pendingResize = {
+    ...grid,
+    timer: setTimeout(() => { pendingResize = null; toast('the daemon did not resize the session'); }, 2500),
+  };
+}
+
+function maybeSuggestResize() {
+  if (suggestedResize || !touch || !session) return;
+  const { w } = cellSize();
+  if (!w) return;
+  if (screenEl.offsetWidth > stageEl.clientWidth * 1.6) {
+    suggestedResize = true;
+    toast('wider than this screen — “size” fits the session to it', 4200);
+  }
 }
 
 // ------------------------------------------------------- keyboard-aware sizing
@@ -230,9 +268,10 @@ function applyViewport() {
 
   const keyboardOpen = vv ? window.innerHeight - vv.height > 140 : false;
   document.body.classList.toggle('keys', keyboardOpen);
-  // Auto-switch unless the user has expressed a preference this session.
-  if (!modePinnedByUser) setMode(keyboardOpen ? 'read' : 'fit');
+  // A phone stays in read mode either way; only a desktop switches for the keyboard.
+  if (!modePinnedByUser && !touch) setMode(keyboardOpen ? 'read' : 'fit');
   else layout();
+  if (keyboardOpen) scrollToCursor();
 }
 
 // ------------------------------------------------------------ tap to move
@@ -241,8 +280,7 @@ function applyViewport() {
  * Agent TUIs (Claude Code included) turn mouse reporting on, so a tap is
  * swallowed as a mouse event that the application does not act on — the cursor
  * simply does not move. Tap-to-move therefore cannot defer to mouse mode; it has
- * to take the tap and suppress xterm's own handling. Which behaviour applies is
- * an explicit user choice rather than a guess about the running program.
+ * to take the tap and suppress xterm's own handling.
  */
 function suppressNativeMouse() {
   for (const type of ['mousedown', 'mouseup', 'click']) {
@@ -260,7 +298,8 @@ function suppressNativeMouse() {
 function cellAt(clientX, clientY) {
   const rect = screenEl.getBoundingClientRect();
   const { w, h } = cellSize();
-  // getBoundingClientRect already accounts for any CSS scale in fit mode.
+  // getBoundingClientRect already accounts for CSS scale in fit mode and for
+  // the stage's scroll offset in read mode.
   const scale = rect.width / screenEl.offsetWidth || 1;
   return {
     col: clamp(Math.floor((clientX - rect.left) / (w * scale)), 0, term.cols - 1),
@@ -271,21 +310,14 @@ function cellAt(clientX, clientY) {
 let pointer = null;
 
 stageEl.addEventListener('pointerdown', (ev) => {
-  pointer = { x: ev.clientX, y: ev.clientY, at: Date.now(), panX: pan.x, panY: pan.y, moved: false };
+  pointer = { x: ev.clientX, y: ev.clientY, at: Date.now(), moved: false };
 });
 
+// Movement is only tracked to tell a tap from a drag. Panning itself is left to
+// the browser's own scrolling, which behaves far better than anything hand-rolled.
 stageEl.addEventListener('pointermove', (ev) => {
   if (!pointer) return;
-  const dx = ev.clientX - pointer.x;
-  const dy = ev.clientY - pointer.y;
-  if (Math.abs(dx) > 8 || Math.abs(dy) > 8) pointer.moved = true;
-  // Dragging pans in read mode; in fit mode there is nothing to pan.
-  if (pointer.moved && mode === 'read') {
-    pan.x = pointer.panX - dx;
-    pan.y = pointer.panY - dy;
-    clampPan();
-    applyPan();
-  }
+  if (Math.abs(ev.clientX - pointer.x) > 8 || Math.abs(ev.clientY - pointer.y) > 8) pointer.moved = true;
 });
 
 stageEl.addEventListener('pointerup', (ev) => {
@@ -293,7 +325,6 @@ stageEl.addEventListener('pointerup', (ev) => {
   pointer = null;
   if (!p || p.moved || !term || !tapToMove) return;
   if (Date.now() - p.at > 600) return;
-  if ($('history').classList.contains('on')) return;
 
   const target = cellAt(ev.clientX, ev.clientY);
   const buffer = term.buffer.active;
@@ -365,7 +396,8 @@ async function loadSessions() {
     const opt = document.createElement('option');
     opt.value = s.id;
     const flag = s.state?.status === 'awaiting-input' ? ' ⚠' : '';
-    opt.textContent = `${s.name}${flag} — ${s.exited ? 'exited' : 'running'} — ${s.cwd}`;
+    opt.textContent = `${s.name}${flag}`;
+    opt.title = s.cwd;
     sessionsEl.append(opt);
   }
   if (!sessions.length) { setStatus('no sessions', 'dead'); return sessions; }
@@ -384,8 +416,6 @@ function connect(id) {
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('id', id);
   url.searchParams.set('label', touch ? 'phone' : 'browser');
-  url.searchParams.set('cols', '120');
-  url.searchParams.set('rows', '32');
 
   socket = new WebSocket(url);
   socket.binaryType = 'arraybuffer';
@@ -414,6 +444,11 @@ function connect(id) {
     } else if (msg.t === 'resized') {
       session = { ...session, cols: msg.cols, rows: msg.rows };
       setStatus(`live · ${session.cols}×${session.rows}`, 'live');
+      if (pendingResize) {
+        clearTimeout(pendingResize.timer);
+        pendingResize = null;
+        toast(`session is now ${msg.cols}×${msg.rows} for everyone`, 3400);
+      }
       layout();
     } else if (msg.t === 'peers') {
       peerEl.textContent = msg.n > 1 ? `· ${msg.n} viewers` : '';
@@ -444,12 +479,15 @@ function connect(id) {
 
 // ------------------------------------------------------------------- controls
 
-for (const button of document.querySelectorAll('#keys button[data-special], #keys button[data-text]')) {
+const CHORDS = { 'shift-tab': () => K.encodeSpecial('tab', { shift: true }) };
+
+for (const button of document.querySelectorAll('#keys button[data-special], #keys button[data-text], #keys button[data-chord]')) {
   // pointerdown, not click: it fires before the soft keyboard can steal focus.
   button.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();
-    const special = button.dataset.special;
-    send(special ? K.encodeSpecial(special, mods) : K.encodeChar(button.dataset.text, mods));
+    const { special, text, chord } = button.dataset;
+    if (chord) send(CHORDS[chord]());
+    else send(special ? K.encodeSpecial(special, mods) : K.encodeChar(text, mods));
     consumeMods();
   });
 }
@@ -458,18 +496,23 @@ for (const button of document.querySelectorAll('.mod')) {
   button.addEventListener('pointerdown', (ev) => { ev.preventDefault(); toggleMod(button.dataset.mod); });
 }
 
+// Focusing xterm's textarea is what actually raises the soft keyboard, and it
+// has to happen inside a real gesture handler.
+$('kbd').addEventListener('click', () => {
+  term?.focus();
+  setTimeout(scrollToCursor, 350);
+});
+
 $('mode').addEventListener('click', () => setMode(mode === 'fit' ? 'read' : 'fit', true));
+$('size').addEventListener('click', resizeToViewport);
 
 $('tapmove').addEventListener('click', () => {
   tapToMove = !tapToMove;
   $('tapmove').classList.toggle('on', tapToMove);
-  $('tapmove').textContent = tapToMove ? 'tap:cursor' : 'tap:mouse';
   toast(tapToMove ? 'tap places the cursor' : 'taps go to the program as mouse clicks');
 });
 
-$('refresh').addEventListener('click', () => {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: 'refresh' }));
-});
+$('refresh').addEventListener('click', () => control({ t: 'refresh' }));
 
 $('hist').addEventListener('click', () => {
   const panel = $('history');
@@ -478,10 +521,7 @@ $('hist').addEventListener('click', () => {
   if (panel.classList.contains('on')) renderHistory();
 });
 
-$('lock').addEventListener('click', () => {
-  if (socket?.readyState !== WebSocket.OPEN) return;
-  socket.send(JSON.stringify({ t: lockHeld ? 'unlock' : 'lock' }));
-});
+$('lock').addEventListener('click', () => control({ t: lockHeld ? 'unlock' : 'lock' }));
 
 // A VAPID public key arrives base64url-encoded; the subscribe API wants bytes.
 function decodeKey(base64url) {
@@ -497,7 +537,7 @@ async function enableNotifications() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) { toast('this browser has no push support'); return; }
   // Service workers require a secure context. Over an SSH tunnel the page is
   // localhost, which counts; a raw LAN IP over http does not.
-  if (!window.isSecureContext) { toast('needs https or an ssh tunnel to localhost'); return; }
+  if (!window.isSecureContext) { toast('needs https or an ssh tunnel to localhost', 4000); return; }
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') { toast('notifications blocked'); return; }
 
@@ -543,7 +583,8 @@ addEventListener('visibilitychange', () => {
 
 (async function boot() {
   $('tapmove').classList.toggle('on', tapToMove);
-  $('tapmove').textContent = tapToMove ? 'tap:cursor' : 'tap:mouse';
+  $('mode').textContent = mode === 'read' ? 'fit' : 'read';
+  $('mode').classList.toggle('on', mode === 'read');
   suppressNativeMouse();
   renderMods();
   applyViewport();

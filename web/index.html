@@ -17,17 +17,18 @@
     background: var(--bg); color: var(--fg); overflow: hidden; touch-action: manipulation;
     font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
 
-  header { display: flex; align-items: center; gap: 8px; padding: 7px 10px;
-    background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+  header { display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto;
+    overflow-x: auto; scrollbar-width: none; }
+  header::-webkit-scrollbar { display: none; }
   .brand { font-weight: 600; white-space: nowrap; }
   .brand em { color: var(--dim); font-weight: 400; font-style: normal; }
-  .spacer { flex: 1; }
   select, button { font: inherit; color: var(--fg); background: #1b2129; border: 1px solid var(--line);
-    border-radius: 6px; padding: 5px 9px; cursor: pointer; }
-  select { min-width: 0; flex: 0 1 auto; }
+    border-radius: 6px; padding: 5px 9px; cursor: pointer; flex: 0 0 auto; }
+  select { min-width: 90px; max-width: 42vw; }
   button:active { background: #2a323d; }
   button.on { border-color: var(--accent); color: #9cc4ff; background: #1a2432; }
-  #status { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #status { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
   #status.live { color: #6ee7a8; }
   #status.dead { color: #f08c8c; }
 
@@ -43,30 +44,34 @@
   #inferred { color: var(--dim); font-size: 11px; flex: 0 0 auto; }
   #elapsed { color: var(--dim); flex: 0 0 auto; margin-left: auto; font-variant-numeric: tabular-nums; }
 
-  #stage { flex: 1 1 auto; position: relative; overflow: hidden; min-height: 0;
+  /* fit: the whole grid is scaled into the viewport and centred.
+     read: the grid keeps a legible font and the stage scrolls natively, which is
+     what a phone needs — a scaled-down 100x30 grid is a letterbox with nothing
+     to scroll. */
+  #stage { flex: 1 1 auto; position: relative; min-height: 0; overflow: hidden;
     display: flex; align-items: center; justify-content: center; }
-  /* In read mode the grid is larger than the stage and is panned instead of
-     shrunk, so text stays legible with the keyboard up. */
-  body.read #stage { display: block; }
+  body.read #stage { display: block; overflow: auto; touch-action: pan-x pan-y;
+    -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   #screen { transform-origin: center center; }
-  body.read #screen { position: absolute; top: 0; left: 0; transform-origin: top left; }
+  body.read #screen { transform: none !important; width: max-content; }
 
-  #keys { display: none; flex-direction: column; gap: 5px; padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  #keys { display: none; padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
     background: var(--panel); border-top: 1px solid var(--line); flex: 0 0 auto; }
-  body.touch #keys, body.keys #keys { display: flex; }
+  body.touch #keys, body.keys #keys { display: block; }
   .krow { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; }
   .krow::-webkit-scrollbar { display: none; }
-  .krow button { flex: 0 0 auto; min-width: 42px; height: 40px; padding: 0 10px;
-    font-size: 13px; display: inline-flex; align-items: center; justify-content: center; }
+  .krow button { min-width: 44px; height: 42px; padding: 0 11px; font-size: 14px;
+    display: inline-flex; align-items: center; justify-content: center; }
   .krow button.mod.armed { border-color: #ffcf6e; color: #ffcf6e; background: #241f14; }
   .krow button.mod.locked { border-color: #ffcf6e; color: #10161c; background: #ffcf6e; }
+  .krow .sep { flex: 0 0 auto; width: 1px; background: var(--line); margin: 4px 3px; }
 
-  #history { position: absolute; inset: 0; background: rgba(11,13,16,.97); overflow-y: auto;
-    padding: 10px 12px; display: none; z-index: 4; }
+  #history { position: fixed; inset: 0; background: rgba(11,13,16,.97); overflow-y: auto;
+    padding: 10px 12px; display: none; z-index: 8; }
   #history.on { display: block; }
   #history h3 { margin: 0 0 8px; font-size: 12px; color: var(--dim); font-weight: 600;
     text-transform: uppercase; letter-spacing: .06em; }
-  .ev { display: grid; grid-template-columns: 62px 92px 1fr; gap: 8px; padding: 5px 0;
+  .ev { display: grid; grid-template-columns: 62px 78px 1fr; gap: 8px; padding: 5px 0;
     border-bottom: 1px solid #1a2027; font-size: 12px; align-items: baseline; }
   .ev time { color: var(--dim); font-variant-numeric: tabular-nums; }
   .ev .k { color: var(--accent); }
@@ -75,27 +80,26 @@
   .ev .d { color: var(--fg); overflow-wrap: anywhere; }
   #history .empty { color: var(--dim); }
 
-  #toast { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
-    background: #2a2027; border: 1px solid #6b3f4a; color: #ffc9c9; padding: 7px 14px;
+  #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 96px;
+    background: #2a2027; border: 1px solid #6b3f4a; color: #ffc9c9; padding: 8px 14px;
     border-radius: 6px; font-size: 12px; opacity: 0; pointer-events: none;
-    transition: opacity .18s; z-index: 6; white-space: nowrap; }
+    transition: opacity .18s; z-index: 9; max-width: 88vw; text-align: center; }
   #toast.on { opacity: 1; }
 
-  @media (max-width: 620px) {
-    .brand { display: none; }
-    header { gap: 6px; padding: 6px 8px; }
-    #status { font-size: 11px; }
-  }
+  @media (max-width: 620px) { .brand { display: none; } }
 </style>
 </head>
 <body>
   <header>
     <div class="brand">code-mirror <em id="peer"></em></div>
-    <div class="spacer"></div>
     <select id="sessions" title="session"></select>
+    <button id="size" title="resize the session to fit this screen">size</button>
+    <button id="mode" title="fit the whole screen, or keep the text readable">fit</button>
+    <button id="tapmove" title="tap the screen to move the cursor">tap</button>
     <button id="hist" title="activity history">log</button>
     <button id="notify" title="notify this device when a session needs you">bell</button>
     <button id="lock" title="take exclusive input">lock</button>
+    <button id="refresh" title="resend the current screen">redraw</button>
     <div id="status">connecting…</div>
   </header>
 
@@ -106,41 +110,37 @@
     <span id="elapsed"></span>
   </div>
 
-  <div id="stage">
-    <div id="screen"></div>
-    <div id="history"><h3>Activity</h3><div id="events"></div></div>
-    <div id="toast"></div>
-  </div>
+  <div id="stage"><div id="screen"></div></div>
+  <div id="history"><h3>Activity</h3><div id="events"></div></div>
+  <div id="toast"></div>
 
+  <!-- One row, ordered by how often an agent session actually needs each key. -->
   <div id="keys">
-    <div class="krow" id="krow1">
+    <div class="krow">
+      <button id="kbd" title="open the keyboard">⌨</button>
       <button data-special="escape">esc</button>
+      <button data-special="up">↑</button>
+      <button data-special="down">↓</button>
+      <button data-special="enter">⏎</button>
+      <button data-special="newline" title="newline without submitting">↵+</button>
+      <button data-special="tab">⇥</button>
+      <button data-chord="shift-tab" title="cycle permission mode">⇧⇥</button>
       <button class="mod" data-mod="ctrl">ctrl</button>
+      <button data-special="left">←</button>
+      <button data-special="right">→</button>
+      <span class="sep"></span>
       <button class="mod" data-mod="alt">alt</button>
       <button class="mod" data-mod="shift">shift</button>
-      <button data-special="tab">tab</button>
-      <button data-special="left">←</button>
-      <button data-special="down">↓</button>
-      <button data-special="up">↑</button>
-      <button data-special="right">→</button>
-      <button data-special="enter">⏎</button>
-    </div>
-    <div class="krow" id="krow2">
-      <button data-special="newline" title="newline without submitting">nl</button>
+      <button data-special="backspace">⌫</button>
       <button data-special="home">home</button>
       <button data-special="end">end</button>
       <button data-special="pageup">pgup</button>
       <button data-special="pagedown">pgdn</button>
-      <button data-special="backspace">⌫</button>
       <button data-special="delete">del</button>
-      <button data-text="|">|</button>
       <button data-text="/">/</button>
       <button data-text="-">-</button>
+      <button data-text="|">|</button>
       <button data-text="~">~</button>
-      <button data-special="f2">f2</button>
-      <button id="mode" title="fit the whole screen or keep text readable">read</button>
-      <button id="tapmove" title="tap the screen to move the cursor">tap</button>
-      <button id="refresh" title="resend the current screen">redraw</button>
     </div>
   </div>
 

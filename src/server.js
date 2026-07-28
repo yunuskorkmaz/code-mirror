@@ -274,6 +274,13 @@ function startServer({ host = config.DEFAULT_HOST, port = config.DEFAULT_PORT, d
         session.clientResized();
       } else if (msg.t === 'refresh') {
         session.snapshot().then((s) => raw(Buffer.from(s, 'utf8')));
+      } else if (msg.t === 'setsize') {
+        // An explicit request to reshape the session, unlike `resize`, which
+        // only reports a client's own geometry. It changes the terminal for
+        // every viewer, so a read-only client must not be able to do it.
+        const refusal = session.refusalFor(client);
+        if (refusal) client.control({ t: 'refused', reason: refusal });
+        else session.resize(msg.cols, msg.rows);
       } else if (msg.t === 'lock') {
         const result = session.acquireLock(client);
         if (!result.ok) client.control({ t: 'refused', reason: result.reason });

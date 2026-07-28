@@ -154,22 +154,28 @@ function cmdWeb() {
   const info = config.readDaemonInfo();
   const bound = info?.host || config.DEFAULT_HOST;
   const loopback = bound === '127.0.0.1' || bound === 'localhost' || bound === '::1';
+  const everything = bound === '0.0.0.0' || bound === '::';
 
-  process.stdout.write(`this machine:  ${webUrl('127.0.0.1')}\n`);
   if (loopback) {
+    process.stdout.write(`this machine:  ${webUrl(bound)}\n`);
     process.stdout.write('\nOther devices cannot reach a loopback-only daemon.\n');
     process.stdout.write('Tunnel to it:  ssh -L 4577:localhost:4577 <user>@<this-host>\n');
     process.stdout.write('or restart it bound to your LAN address (see `code-mirror daemon --host`).\n');
     return;
   }
 
-  const addresses = bound === '0.0.0.0' || bound === '::'
-    ? Object.values(os.networkInterfaces()).flat()
-      .filter((n) => n && n.family === 'IPv4' && !n.internal).map((n) => n.address)
+  // Bound to one specific interface, loopback included, is not listening
+  // anywhere else — do not offer 127.0.0.1 as if it worked.
+  const addresses = everything
+    ? ['127.0.0.1', ...Object.values(os.networkInterfaces()).flat()
+      .filter((n) => n && n.family === 'IPv4' && !n.internal).map((n) => n.address)]
     : [bound];
-  for (const address of addresses) process.stdout.write(`other devices: ${webUrl(address)}\n`);
+  for (const address of addresses) process.stdout.write(`${webUrl(address)}\n`);
+  if (!everything) {
+    process.stdout.write('\nBound to this address only — http://localhost:4577 will not answer.\n');
+  }
   if (!config.localToken()) {
-    process.stdout.write('\nnote: no token is set, so anyone who can reach this port gets the session\n');
+    process.stdout.write('note: no token is set, so anyone who can reach this port gets the session\n');
   }
 }
 

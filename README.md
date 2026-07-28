@@ -70,16 +70,25 @@ You are only notified when a session starts waiting on you, not for every step i
 
 The web UI is built for a phone to be the primary client, not a fallback.
 
-**Keys a phone keyboard does not have.** Two on-screen rows cover Esc, Tab, arrows, Home/End, PgUp/PgDn,
-Delete and the symbols that are buried three taps deep on a mobile keyboard. `Ctrl`, `Alt` and `Shift`
+**Keys a phone keyboard does not have.** One scrollable row, ordered by how often an agent session
+actually needs each key: Esc, arrows, Enter, newline, Tab, Shift+Tab, Ctrl first, then Home/End,
+PgUp/PgDn, Delete and the symbols buried three taps deep on a mobile keyboard. `Ctrl`, `Alt` and `Shift`
 are sticky: tap once to arm for the next key, tap again to lock until you tap it off. They combine with
 everything, including the soft keyboard — arm `Ctrl` and type `c` and the session receives `^C`. Chords
 are encoded properly, so `Ctrl+←` sends the word-left sequence rather than an escape-prefixed arrow.
 
+**It fills the screen, and it scrolls.** A phone opens in `read` mode: legible text that you scroll and
+pan with a finger, rather than the whole grid shrunk into a letterboxed strip. Scrolling is the browser's
+own, so it has momentum and works in both directions; dragging up and down inside the terminal moves
+through scrollback.
+
+**`size` makes the session fit your phone.** A desktop-sized terminal will always need panning on a
+phone. `size` reshapes the session itself to your screen — that is the real fix, and it is a button
+rather than automatic because it reflows the terminal for everyone else watching too.
+
 **The keyboard does not cover what you are typing.** The layout tracks the visual viewport, so the
-terminal and key bar sit above the keyboard rather than under it. With the keyboard up the view switches
-from fitting the whole screen to keeping the text legible and following the cursor; drag to pan, and use
-the `read`/`fit` button to override.
+terminal and key bar sit above the keyboard rather than under it, and the view follows the cursor. `⌨`
+raises the keyboard when you want it without tapping into the text.
 
 **Tap to move the cursor.** Tapping in the terminal walks the cursor there with arrow keys, which is how
 you edit a prompt without a mouse. Taps more than a few rows from the cursor are ignored on purpose — in

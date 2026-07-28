@@ -113,6 +113,26 @@ test('a lock makes input exclusive and never outlives its holder', async () => {
   await api('DELETE', `/api/sessions/${session.id}`);
 });
 
+test('a client can reshape the session, but a read-only one cannot', async () => {
+  const session = await createSession({ name: 'setsize', cols: 120, rows: 32 });
+  const writer = await ready(await open(session.id));
+
+  writer.ws.send(JSON.stringify({ t: 'setsize', cols: 60, rows: 20 }));
+  assert.ok(await waitFor(() => writer.seen.control.some((m) => m.t === 'resized' && m.cols === 60 && m.rows === 20)));
+  const live = registry.find(session.id);
+  assert.strictEqual(live.cols, 60);
+
+  // Reshaping changes the terminal for everyone, so a viewer must be refused.
+  const viewer = await open(session.id, { role: 'viewer' });
+  viewer.ws.send(JSON.stringify({ t: 'setsize', cols: 100, rows: 40 }));
+  assert.ok(await waitFor(() => viewer.seen.control.some((m) => m.t === 'refused' && m.reason === 'read-only')));
+  assert.strictEqual(live.cols, 60, 'a read-only client reshaped the session');
+
+  writer.ws.close();
+  viewer.ws.close();
+  await api('DELETE', `/api/sessions/${session.id}`);
+});
+
 test('push subscriptions are stored, deduplicated and pruned when dead', async () => {
   const push = new PushService();
   assert.ok(push.publicKey.length > 80, 'no VAPID key was generated');

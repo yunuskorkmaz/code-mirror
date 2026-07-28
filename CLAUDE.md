@@ -163,9 +163,23 @@ first byte would corrupt it.
 
 The web UI has two view modes. `fit` scales the whole grid into the viewport by adjusting the **font
 size**, not by CSS-scaling — scaling up a canvas-rendered terminal blurs it, and the viewport is usually
-larger than the session on desktop. `read` keeps a legible font and pans the grid instead, following the
-cursor. The mode switches automatically when the on-screen keyboard appears, because fitting a phone
-viewport minus a keyboard shrinks the text to nothing; a manual toggle pins the choice.
+larger than the session on desktop. `read` keeps a legible font and lets `#stage` scroll natively.
+
+**Phones default to `read`, and panning is native scrolling, not a transform.** Fitting a wide session
+into a portrait screen produces a letterboxed strip of unreadable text with nothing to scroll — the grid
+is entirely visible, just too small to use. Hand-rolled drag-panning was removed because it fought the
+browser for the gesture and lost momentum, bounce and two-axis panning; `overflow: auto` on the stage
+gives all three for free, and xterm's own viewport keeps handling scrollback underneath it.
+
+**`setsize` reshapes the session; `resize` only reports a client's geometry.** The `size` button is the
+honest answer to "it does not fill my phone" — it makes the PTY the size of the phone. That reflows the
+terminal for every viewer, so it is a deliberate button, never something that happens when a phone
+connects, and `refusalFor()` blocks read-only clients from it. The UI waits for the server's `resized`
+frame before reporting success, so an older daemon or a refusal cannot be announced as a resize.
+
+The key bar is a single scrollable row ordered by how often an agent session needs each key, not
+alphabetically or by keyboard layout. `⌨` exists because tap-to-move suppresses xterm's mousedown, and
+raising the soft keyboard otherwise depends on that handler.
 
 **Layout is driven by `visualViewport`, not by document flow.** The on-screen keyboard does not resize
 the window, it shrinks the visual viewport, so the body is `position: fixed` and its height comes from
