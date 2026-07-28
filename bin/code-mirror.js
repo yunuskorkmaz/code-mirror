@@ -2,6 +2,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 
@@ -138,10 +139,38 @@ function parseSize(spec) {
   return { cols: Number(m[1]), rows: Number(m[2]) };
 }
 
-function webUrl() {
-  const { host, port } = config.endpoint();
+function webUrl(host) {
+  const endpoint = config.endpoint();
   const token = config.localToken();
-  return `http://${host}:${port}/${token ? `?token=${token}` : ''}`;
+  return `http://${host || endpoint.host}:${endpoint.port}/${token ? `?token=${token}` : ''}`;
+}
+
+/**
+ * Print every address the UI is actually reachable on. "Which URL do I type on
+ * my phone" is the first question a second device raises, and the answer is not
+ * the loopback address the daemon reports.
+ */
+function cmdWeb() {
+  const info = config.readDaemonInfo();
+  const bound = info?.host || config.DEFAULT_HOST;
+  const loopback = bound === '127.0.0.1' || bound === 'localhost' || bound === '::1';
+
+  process.stdout.write(`this machine:  ${webUrl('127.0.0.1')}\n`);
+  if (loopback) {
+    process.stdout.write('\nOther devices cannot reach a loopback-only daemon.\n');
+    process.stdout.write('Tunnel to it:  ssh -L 4577:localhost:4577 <user>@<this-host>\n');
+    process.stdout.write('or restart it bound to your LAN address (see `code-mirror daemon --host`).\n');
+    return;
+  }
+
+  const addresses = bound === '0.0.0.0' || bound === '::'
+    ? Object.values(os.networkInterfaces()).flat()
+      .filter((n) => n && n.family === 'IPv4' && !n.internal).map((n) => n.address)
+    : [bound];
+  for (const address of addresses) process.stdout.write(`other devices: ${webUrl(address)}\n`);
+  if (!config.localToken()) {
+    process.stdout.write('\nnote: no token is set, so anyone who can reach this port gets the session\n');
+  }
 }
 
 async function cmdDaemon(flags) {
@@ -287,7 +316,7 @@ async function main() {
       if (!result.sent) process.stdout.write('open the web UI and press "notify" on the device you want alerted\n');
       return;
     }
-    case 'web': process.stdout.write(`${webUrl()}\n`); return;
+    case 'web': return cmdWeb();
     case 'autostart': return cmdAutostart(flags);
     case 'stop': {
       const info = config.readDaemonInfo();

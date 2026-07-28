@@ -36,10 +36,12 @@ function clearDaemonInfo() {
 /** Where the CLI should look for the daemon; env wins so a tunnel can be pointed at. */
 function endpoint() {
   const info = readDaemonInfo();
-  return {
-    host: process.env.CODE_MIRROR_HOST || info?.host || DEFAULT_HOST,
-    port: Number(process.env.CODE_MIRROR_PORT || info?.port || DEFAULT_PORT),
-  };
+  let host = process.env.CODE_MIRROR_HOST || info?.host || DEFAULT_HOST;
+  // A daemon bound to every interface records 0.0.0.0, which is a bind address
+  // and not somewhere a client can connect to on Windows. Local commands should
+  // go to loopback, which that bind necessarily covers.
+  if (host === '0.0.0.0' || host === '::') host = DEFAULT_HOST;
+  return { host, port: Number(process.env.CODE_MIRROR_PORT || info?.port || DEFAULT_PORT) };
 }
 
 /**
