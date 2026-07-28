@@ -189,7 +189,13 @@ class Session extends EventEmitter {
   resize(cols, rows) {
     const c = Math.max(MIN_COLS, cols | 0);
     const r = Math.max(MIN_ROWS, rows | 0);
-    if (this.exited || (c === this.cols && r === this.rows)) return;
+    // Always answer, even when there is nothing to do. A silent no-op leaves the
+    // asker waiting for a confirmation that never comes, which reads as the
+    // resize having been ignored.
+    if (this.exited || (c === this.cols && r === this.rows)) {
+      for (const client of this.clients) client.control({ t: 'resized', cols: this.cols, rows: this.rows });
+      return;
+    }
     this.cols = c;
     this.rows = r;
     this.screen.resize(c, r);
@@ -200,6 +206,12 @@ class Session extends EventEmitter {
   /** A client reported its own terminal size; only honoured in follow mode. */
   clientResized() {
     this.#applySize();
+  }
+
+  /** Hang up on everyone, so nobody keeps talking to a session that is gone. */
+  closeClients() {
+    for (const client of [...this.clients]) client.close?.();
+    this.clients.clear();
   }
 
   /** Why this client's input would be refused, or null if it is allowed through. */

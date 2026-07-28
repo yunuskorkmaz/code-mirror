@@ -119,7 +119,14 @@ function attach({ id, detachKey, readOnly = false, keepSize = false } = {}) {
     try { msg = JSON.parse(data.toString('utf8')); } catch { return; }
     if (msg.t === 'exit') finish(`session exited (code ${msg.code})`, msg.code || 0);
     else if (msg.t === 'refused') stdout.write(`\r\n\x1b[2minput refused — ${msg.reason}\x1b[0m\r\n`);
-    else if (msg.t === 'peers') peers = msg.n;
+    else if (msg.t === 'peers') {
+      const wasShared = peers > 1;
+      peers = msg.n;
+      // Everyone else left, so this window is the session's shape again. Without
+      // this you sit in a terminal wearing the geometry of the phone that just
+      // disconnected, with no way to fix it from inside an attached session.
+      if (wasShared && peers === 1) claimSize();
+    }
     else if (msg.t === 'hello') {
       const mode = msg.role === 'viewer' ? ' — read-only' : '';
       stdout.write(`\x1b[2mattached to ${msg.session.name} (${msg.session.id})${mode} — ${keyName(detach)} to detach\x1b[0m\r\n`);

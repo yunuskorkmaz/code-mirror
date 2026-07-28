@@ -645,6 +645,11 @@ function connect(id) {
       layout();
     } else if (msg.t === 'peers') {
       peerEl.textContent = msg.n > 1 ? `· ${msg.n} viewers` : '';
+      // The same rule as a terminal: when everyone else leaves, this view is
+      // the session's shape again.
+      const nowAlone = msg.n === 1 && !soleViewer;
+      soleViewer = msg.n === 1;
+      if (nowAlone) { requestedGrid = null; maybeSuggestResize(); }
     } else if (msg.t === 'writer') {
       peerEl.textContent = `· ${msg.label} is typing`;
     } else if (msg.t === 'lock') {

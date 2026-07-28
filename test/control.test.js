@@ -133,6 +133,31 @@ test('a client can reshape the session, but a read-only one cannot', async () =>
   await api('DELETE', `/api/sessions/${session.id}`);
 });
 
+test('a killed session hangs up instead of silently swallowing input', async () => {
+  const session = await createSession({ name: 'hangup' });
+  const client = await ready(await open(session.id));
+
+  await api('DELETE', `/api/sessions/${session.id}`);
+  // Left attached to a session that no longer exists, everything a client sends
+  // vanishes and it looks like the daemon is ignoring it.
+  assert.ok(await waitFor(() => client.ws.readyState === client.ws.CLOSED || client.ws.readyState === client.ws.CLOSING),
+    'client was left attached to a dead session');
+});
+
+test('a resize that changes nothing is still acknowledged', async () => {
+  const session = await createSession({ name: 'ack', cols: 90, rows: 30 });
+  const client = await ready(await open(session.id));
+
+  // Asking for the size it already has must not leave the caller waiting for a
+  // confirmation that never arrives.
+  client.ws.send(JSON.stringify({ t: 'setsize', cols: 90, rows: 30 }));
+  assert.ok(await waitFor(() => client.seen.control.some((m) => m.t === 'resized' && m.cols === 90 && m.rows === 30)),
+    'an unchanged resize went unacknowledged');
+
+  client.ws.close();
+  await api('DELETE', `/api/sessions/${session.id}`);
+});
+
 test('push subscriptions are stored, deduplicated and pruned when dead', async () => {
   const push = new PushService();
   assert.ok(push.publicKey.length > 80, 'no VAPID key was generated');

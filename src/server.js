@@ -66,6 +66,10 @@ class Registry extends EventEmitter {
     if (!session) return false;
     session.kill();
     this.sessions.delete(session.id);
+    // Clients must not be left holding a socket to a session that no longer
+    // exists: everything they send is silently dropped, which looks like the
+    // daemon ignoring them rather than like a session that is gone.
+    session.closeClients();
     return true;
   }
 
@@ -268,6 +272,7 @@ function startServer({ host = config.DEFAULT_HOST, port = config.DEFAULT_PORT, d
       send(chunk) { if (live) raw(chunk); else queued.push(chunk); },
       control(obj) { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(obj)); },
       exit(code, signal) { this.control({ t: 'exit', code, signal }); },
+      close() { try { ws.close(); } catch { /* already closing */ } },
     };
 
     // Input handling is registered synchronously: a client that types the
