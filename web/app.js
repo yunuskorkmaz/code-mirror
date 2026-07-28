@@ -1,0 +1,202 @@
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const statusEl = $('status');
+const peerEl = $('peer');
+const sessionsEl = $('sessions');
+
+const encoder = new TextEncoder();
+// The daemon runs without auth by default; a token only appears when it was
+// deliberately bound beyond loopback.
+const token = new URL(location.href).searchParams.get('token');
+
+let socket = null;
+let term = null;
+let fitAddon = null;
+let session = null;
+let currentId = null;
+let retry = 0;
+let retryTimer = null;
+
+if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
+
+const setStatus = (text, cls = '') => { statusEl.textContent = text; statusEl.className = cls; };
+const withToken = (url) => { if (token) url.searchParams.set('token', token); return url; };
+
+async function loadSessions() {
+  const res = await fetch(withToken(new URL('/api/sessions', location.href)));
+  if (!res.ok) { setStatus(`api ${res.status}`, 'dead'); return null; }
+  const { sessions } = await res.json();
+  const previous = sessionsEl.value;
+  sessionsEl.innerHTML = '';
+  for (const s of sessions) {
+    const opt = document.createElement('option');
+    opt.value = s.id;
+    opt.textContent = `${s.name} — ${s.exited ? 'exited' : 'running'} — ${s.cwd}`;
+    sessionsEl.append(opt);
+  }
+  if (!sessions.length) { setStatus('no sessions', 'dead'); return sessions; }
+  if (previous && sessions.some((s) => s.id === previous)) sessionsEl.value = previous;
+  return sessions;
+}
+
+function buildTerminal() {
+  if (term) term.dispose();
+  $('screen').innerHTML = '';
+  term = new Terminal({
+    fontFamily: 'ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace',
+    fontSize: 14,
+    cursorBlink: true,
+    allowProposedApi: true,
+    scrollback: 5000,
+    theme: { background: '#0b0d10', foreground: '#d7dde4', cursor: '#6ea8fe' },
+  });
+  fitAddon = new FitAddon.FitAddon();
+  term.loadAddon(fitAddon);
+  term.open($('screen'));
+  term.onData((data) => {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
+  });
+}
+
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+
+/**
+ * A pinned session has a fixed geometry chosen on the host. Rather than reflow
+ * it to the phone, render the true grid and fit it to the viewport — the remote
+ * view stays a faithful mirror instead of a differently-wrapped copy.
+ *
+ * Fitting is done by adjusting the font size rather than CSS-scaling, so the
+ * text stays crisp when the viewport is larger than the session (the common
+ * desktop case). A CSS scale is only used to absorb whatever is left over once
+ * the font has hit its minimum on a genuinely narrow screen.
+ */
+function layout() {
+  if (!term || !session) return;
+  const stage = $('stage');
+  const screen = $('screen');
+
+  if (session.follow) {
+    screen.style.transform = 'none';
+    screen.style.width = `${stage.clientWidth}px`;
+    screen.style.height = `${stage.clientHeight}px`;
+    fitAddon.fit();
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ t: 'resize', cols: term.cols, rows: term.rows }));
+    }
+    return;
+  }
+
+  screen.style.transform = 'none';
+  screen.style.width = 'max-content';
+  screen.style.height = 'max-content';
+  term.resize(session.cols, session.rows);
+
+  const availW = stage.clientWidth - 8;
+  const availH = stage.clientHeight - 8;
+  if (availW <= 0 || availH <= 0) return;
+
+  // Cell size is near-linear in font size, so a couple of passes converge.
+  for (let i = 0; i < 4; i++) {
+    const w = screen.offsetWidth;
+    const h = screen.offsetHeight;
+    if (!w || !h) return;
+    const ratio = Math.min(availW / w, availH / h);
+    if (Math.abs(ratio - 1) < 0.02) break;
+    const next = Math.round(clamp(term.options.fontSize * ratio, 6, 40) * 10) / 10;
+    if (next === term.options.fontSize) break;
+    term.options.fontSize = next;
+  }
+
+  const leftover = Math.min(availW / screen.offsetWidth, availH / screen.offsetHeight);
+  screen.style.transform = leftover < 1 ? `scale(${leftover})` : 'none';
+}
+
+function connect(id, { fresh = true } = {}) {
+  clearTimeout(retryTimer);
+  currentId = id;
+  if (socket) { socket.onclose = null; socket.close(); }
+  // Reconnects rebuild from the server snapshot anyway, so a clean terminal
+  // costs nothing and avoids stacking stale state.
+  if (fresh || !term) buildTerminal();
+  setStatus(retry ? `reconnecting… (${retry})` : 'connecting…');
+
+  const url = withToken(new URL('/attach', location.href));
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.searchParams.set('id', id);
+  url.searchParams.set('label', 'browser');
+  url.searchParams.set('cols', '120');
+  url.searchParams.set('rows', '32');
+
+  socket = new WebSocket(url);
+  socket.binaryType = 'arraybuffer';
+
+  socket.onopen = () => { retry = 0; };
+
+  socket.onmessage = (ev) => {
+    if (typeof ev.data !== 'string') { term.write(new Uint8Array(ev.data)); return; }
+    const msg = JSON.parse(ev.data);
+    if (msg.t === 'hello') {
+      session = msg.session;
+      setStatus(`live · ${session.cols}×${session.rows}`, 'live');
+      layout();
+    } else if (msg.t === 'resized') {
+      session = { ...session, cols: msg.cols, rows: msg.rows };
+      setStatus(`live · ${session.cols}×${session.rows}`, 'live');
+      layout();
+    } else if (msg.t === 'peers') {
+      peerEl.textContent = msg.n > 1 ? `· ${msg.n} viewers` : '';
+    } else if (msg.t === 'writer') {
+      peerEl.textContent = `· ${msg.label} is typing`;
+    } else if (msg.t === 'exit') {
+      setStatus(`exited (${msg.code})`, 'dead');
+    }
+  };
+
+  // Mobile connections drop constantly — screen lock, cellular↔wifi handover.
+  // Treat it as routine and come back with exponential backoff.
+  socket.onclose = () => {
+    if (currentId !== id) return;
+    retry += 1;
+    const delay = Math.min(1000 * 2 ** (retry - 1), 15000);
+    setStatus(`disconnected · retrying in ${Math.round(delay / 1000)}s`, 'dead');
+    retryTimer = setTimeout(() => connect(id, { fresh: true }), delay);
+  };
+}
+
+// `data-seq` attributes carry literal backslash escapes; decode them here.
+const unescape = (s) => s
+  .replace(/\\x([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+  .replace(/\\t/g, '\t')
+  .replace(/\\r/g, '\r')
+  .replace(/\\n/g, '\n');
+
+for (const button of document.querySelectorAll('#keys button')) {
+  button.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    if (socket?.readyState === WebSocket.OPEN) socket.send(encoder.encode(unescape(button.dataset.seq)));
+    term?.focus();
+  });
+}
+
+$('refresh').addEventListener('click', () => {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: 'refresh' }));
+});
+
+sessionsEl.addEventListener('change', () => connect(sessionsEl.value));
+addEventListener('resize', layout);
+
+// Coming back from a locked phone: reconnect immediately instead of waiting out the backoff.
+addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && currentId && socket?.readyState !== WebSocket.OPEN) {
+    retry = 0;
+    connect(currentId);
+  }
+});
+
+(async function boot() {
+  const sessions = await loadSessions();
+  if (sessions?.length) connect(sessionsEl.value);
+  // The daemon does not push session-list changes; a slow poll keeps the picker honest.
+  setInterval(() => loadSessions().catch(() => {}), 5000);
+})();

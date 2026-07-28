@@ -1,0 +1,185 @@
+'use strict';
+
+const { randomBytes } = require('crypto');
+const pty = require('node-pty');
+
+const { Screen } = require('./screen');
+
+/** Lower bound so a phone attaching can never squeeze the PTY into uselessness. */
+const MIN_COLS = 40;
+const MIN_ROWS = 10;
+
+/**
+ * Markers Claude Code sets to signal "you are running inside another Claude
+ * Code session". The daemon inherits them whenever it was launched from one,
+ * and a child that sees them disables transcript writing — which would also
+ * starve the Phase 2 event layer, since that reads the JSONL transcript. Agents
+ * we spawn are top-level sessions, so these are cleared. Real configuration
+ * (API keys, model overrides) is left untouched.
+ */
+const NESTING_MARKERS = [
+  'CLAUDECODE',
+  'CLAUDE_CODE_CHILD_SESSION',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_SSE_PORT',
+];
+
+function agentEnv(extra) {
+  const env = { ...process.env, ...extra, TERM: 'xterm-256color' };
+  for (const key of NESTING_MARKERS) delete env[key];
+  return env;
+}
+
+/**
+ * One AI agent bound to a Windows ConPTY, fanned out to N clients.
+ *
+ * A session is deliberately more than the process: it owns the terminal, the
+ * authoritative screen state, the size policy and the client set, and it
+ * outlives every client. When the last viewer disconnects the agent keeps
+ * working — that is the entire point of the project.
+ */
+class Session {
+  constructor({ name, cwd, cols, rows, command, args = [], env, follow = false }) {
+    this.id = randomBytes(4).toString('hex');
+    this.name = name || `s-${this.id}`;
+    this.cwd = cwd;
+    this.command = command;
+    this.args = args;
+    /**
+     * `follow: false` (default) pins the PTY to the size requested at creation,
+     * so a small client attaching later cannot reflow the TUI out from under the
+     * primary terminal. `follow: true` is tmux behaviour: shrink to the smallest
+     * attached client.
+     */
+    this.follow = follow;
+    this.cols = Math.max(MIN_COLS, cols | 0 || 120);
+    this.rows = Math.max(MIN_ROWS, rows | 0 || 32);
+
+    this.clients = new Set();
+    this.screen = new Screen(this.cols, this.rows);
+    this.exited = null;
+    this.killed = false;
+    this.createdAt = Date.now();
+    this.lastWriter = null;
+
+    this.pty = pty.spawn(command, args, {
+      name: 'xterm-256color',
+      cols: this.cols,
+      rows: this.rows,
+      cwd,
+      env: agentEnv(env),
+      useConpty: true,
+    });
+
+    this.pty.onData((data) => {
+      this.screen.write(data);
+      const chunk = Buffer.from(data, 'utf8');
+      for (const client of this.clients) client.send(chunk);
+    });
+
+    this.pty.onExit(({ exitCode, signal }) => {
+      this.exited = { exitCode, signal, at: Date.now() };
+      for (const client of this.clients) client.exit(exitCode, signal);
+    });
+  }
+
+  /** ANSI that reconstructs the current screen exactly, for a client that just joined. */
+  snapshot() {
+    if (this.killed) return Promise.resolve('');
+    return this.screen.snapshot();
+  }
+
+  attach(client) {
+    this.clients.add(client);
+    this.#applySize();
+    this.#broadcastPeers();
+  }
+
+  detach(client) {
+    this.clients.delete(client);
+    this.#applySize();
+    this.#broadcastPeers();
+  }
+
+  #broadcastPeers() {
+    const peers = [...this.clients].map((c) => ({ id: c.id, label: c.label }));
+    for (const client of this.clients) {
+      client.control({ t: 'peers', n: peers.length, peers, you: client.id });
+    }
+  }
+
+  /** Recompute PTY size from the attached clients under the current size policy. */
+  #applySize() {
+    if (!this.follow || this.exited || this.clients.size === 0) return;
+    let cols = Infinity;
+    let rows = Infinity;
+    for (const client of this.clients) {
+      if (client.cols) cols = Math.min(cols, client.cols);
+      if (client.rows) rows = Math.min(rows, client.rows);
+    }
+    if (!Number.isFinite(cols) || !Number.isFinite(rows)) return;
+    this.resize(cols, rows);
+  }
+
+  resize(cols, rows) {
+    const c = Math.max(MIN_COLS, cols | 0);
+    const r = Math.max(MIN_ROWS, rows | 0);
+    if (this.exited || (c === this.cols && r === this.rows)) return;
+    this.cols = c;
+    this.rows = r;
+    this.screen.resize(c, r);
+    try { this.pty.resize(c, r); } catch { /* raced with exit */ }
+    for (const client of this.clients) client.control({ t: 'resized', cols: c, rows: r });
+  }
+
+  /** A client reported its own terminal size; only honoured in follow mode. */
+  clientResized() {
+    this.#applySize();
+  }
+
+  /**
+   * Two clients typing at once interleave bytes mid-line — unavoidable with a
+   * single PTY. Rather than lock input, announce who typed last so the other
+   * viewers can see that someone else is driving.
+   */
+  write(data, client) {
+    if (this.exited) return;
+    this.pty.write(data);
+    const writer = client?.id ?? null;
+    if (writer && writer !== this.lastWriter) {
+      this.lastWriter = writer;
+      for (const other of this.clients) {
+        if (other !== client) other.control({ t: 'writer', id: writer, label: client.label });
+      }
+    }
+  }
+
+  /**
+   * Idempotent: a session can be removed from the registry and then swept again
+   * on shutdown. Keyed on its own flag rather than on `exited`, so a PTY that
+   * died on its own still releases the screen model.
+   */
+  kill() {
+    if (this.killed) return;
+    this.killed = true;
+    try { this.pty.kill(); } catch { /* already gone */ }
+    this.screen.dispose();
+  }
+
+  toJSON() {
+    return {
+      id: this.id,
+      name: this.name,
+      cwd: this.cwd,
+      command: [this.command, ...this.args].join(' '),
+      cols: this.cols,
+      rows: this.rows,
+      follow: this.follow,
+      clients: this.clients.size,
+      createdAt: this.createdAt,
+      exited: this.exited,
+    };
+  }
+}
+
+module.exports = { Session, MIN_COLS, MIN_ROWS };

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>code-mirror</title>
+<link rel="stylesheet" href="/vendor/xterm.css">
+<style>
+  :root { color-scheme: dark; --bg: #0b0d10; --panel: #14181d; --line: #232a32; --fg: #d7dde4; --dim: #7c8794; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; overscroll-behavior: none; }
+  body { display: flex; flex-direction: column; }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+  .brand { font-weight: 600; letter-spacing: .2px; white-space: nowrap; }
+  .brand em { color: var(--dim); font-weight: 400; font-style: normal; }
+  .spacer { flex: 1; }
+  select, button { font: inherit; color: var(--fg); background: #1b2129; border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 10px; cursor: pointer; max-width: 40vw; }
+  button:active { background: #232b35; }
+  #status { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #status.live { color: #6ee7a8; }
+  #status.dead { color: #f08c8c; }
+
+  #stage { flex: 1; position: relative; overflow: hidden;
+    display: flex; align-items: center; justify-content: center; }
+  #screen { transform-origin: center center; }
+
+  #keys { display: none; gap: 6px; padding: 8px; background: var(--panel);
+    border-top: 1px solid var(--line); overflow-x: auto; flex: 0 0 auto; }
+  #keys button { flex: 0 0 auto; min-width: 44px; padding: 10px 12px; }
+  body.touch #keys { display: flex; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">code-mirror <em id="peer"></em></div>
+    <div class="spacer"></div>
+    <select id="sessions" title="session"></select>
+    <button id="refresh" title="resend the current screen">refresh</button>
+    <div id="status">connecting…</div>
+  </header>
+
+  <div id="stage"><div id="screen"></div></div>
+
+  <div id="keys">
+    <button data-seq="\x1b">Esc</button>
+    <button data-seq="\t">Tab</button>
+    <button data-seq="\r">Enter</button>
+    <button data-seq="\x1b[A">↑</button>
+    <button data-seq="\x1b[B">↓</button>
+    <button data-seq="\x1b[D">←</button>
+    <button data-seq="\x1b[C">→</button>
+    <button data-seq="\x03">^C</button>
+    <button data-seq="\x1b\r">⇧⏎</button>
+  </div>
+
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

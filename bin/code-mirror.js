@@ -1,0 +1,256 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { spawn, execFileSync } = require('child_process');
+
+const config = require('../src/config');
+const { attach } = require('../src/attach');
+
+const TASK_NAME = 'code-mirror-daemon';
+
+const USAGE = `code-mirror — mirror a live Claude Code session to other devices
+
+  code-mirror daemon [--host H] [--port N] [--token T]  run the broker in the foreground
+  code-mirror new [opts] [-- <cmd> [args...]]           start a mirrored session
+  code-mirror ls                                        list sessions
+  code-mirror attach <id|name>                          mirror a session into this terminal
+  code-mirror kill <id|name>                            terminate a session
+  code-mirror web                                       print the browser URL
+  code-mirror stop                                      stop the daemon and its sessions
+  code-mirror autostart [--remove]                      start the daemon at Windows logon
+
+new options
+  --name <s>        friendly handle (default: s-<id>)
+  --cwd <path>      working directory (default: current directory)
+  --size <CxR>      pinned terminal size (default: 120x32)
+  --follow          tmux-style: shrink to the smallest attached client
+  --attach          attach this terminal immediately after creating
+
+attach options
+  --detach-key <k>  e.g. ctrl-] (default: ctrl-\\)
+
+environment
+  CODE_MIRROR_HOME   state directory (default: ~/.code-mirror)
+  CODE_MIRROR_HOST   daemon host for client commands
+  CODE_MIRROR_PORT   daemon port for client commands
+  CODE_MIRROR_CLAUDE explicit path to the claude executable
+`;
+
+/** Minimal parser: flags, --key value, and a `--` terminator for the child command. */
+function parseArgs(argv) {
+  const flags = {};
+  const positionals = [];
+  const passthrough = [];
+  let afterDoubleDash = false;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (afterDoubleDash) { passthrough.push(arg); continue; }
+    if (arg === '--') { afterDoubleDash = true; continue; }
+    if (arg.startsWith('--')) {
+      const key = arg.slice(2);
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) flags[key] = true;
+      else { flags[key] = next; i++; }
+      continue;
+    }
+    positionals.push(arg);
+  }
+  return { flags, positionals, passthrough };
+}
+
+function die(message) {
+  process.stderr.write(`code-mirror: ${message}\n`);
+  process.exit(1);
+}
+
+/**
+ * Locate the claude executable. The npm global shim on Windows is a .ps1, which
+ * CreateProcess cannot run, so also probe the package's real .exe next to it.
+ */
+function resolveClaude() {
+  if (process.env.CODE_MIRROR_CLAUDE) return { command: process.env.CODE_MIRROR_CLAUDE, args: [] };
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const nested = path.join('node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+  for (const dir of dirs) {
+    for (const name of ['claude.exe', nested]) {
+      const candidate = path.join(dir, name);
+      if (fs.existsSync(candidate)) return { command: candidate, args: [] };
+    }
+  }
+  for (const dir of dirs) {
+    for (const name of ['claude.cmd', 'claude.bat']) {
+      const candidate = path.join(dir, name);
+      // CreateProcess cannot execute a batch file directly; route it through cmd.exe.
+      if (fs.existsSync(candidate)) return { command: process.env.COMSPEC || 'cmd.exe', args: ['/c', candidate] };
+    }
+  }
+  die('could not find the claude executable — set CODE_MIRROR_CLAUDE to its full path');
+}
+
+async function api(method, route, body) {
+  const { host, port } = config.endpoint();
+  const token = config.localToken();
+  const res = await fetch(`http://${host}:${port}${route}`, {
+    method,
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(body ? { 'content-type': 'application/json' } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+async function daemonAlive() {
+  try { await api('GET', '/api/health'); return true; } catch { return false; }
+}
+
+/** Start the broker detached so the caller's terminal is not held hostage by it. */
+async function ensureDaemon() {
+  if (await daemonAlive()) return;
+  const child = spawn(process.execPath, [__filename, 'daemon'], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  child.unref();
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 150));
+    if (await daemonAlive()) return;
+  }
+  die('daemon did not come up — run `code-mirror daemon` to see why');
+}
+
+function parseSize(spec) {
+  if (!spec || spec === true) return { cols: 120, rows: 32 };
+  const m = /^(\d+)x(\d+)$/i.exec(String(spec));
+  if (!m) die(`bad --size ${spec} (expected e.g. 120x32)`);
+  return { cols: Number(m[1]), rows: Number(m[2]) };
+}
+
+function webUrl() {
+  const { host, port } = config.endpoint();
+  const token = config.localToken();
+  return `http://${host}:${port}/${token ? `?token=${token}` : ''}`;
+}
+
+async function cmdDaemon(flags) {
+  const { startServer } = require('../src/server');
+  const host = flags.host || config.DEFAULT_HOST;
+  const port = Number(flags.port || config.DEFAULT_PORT);
+  const token = typeof flags.token === 'string' ? flags.token : null;
+  const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+
+  const { registry } = await startServer({ host, port, defaultCommand: resolveClaude(), token });
+  process.stdout.write(`code-mirror daemon on http://${host}:${port} (pid ${process.pid})\n`);
+  if (!loopback && !token) {
+    process.stdout.write('warning: bound beyond loopback with no --token — anyone who can reach this port gets a shell\n');
+  }
+
+  const shutdown = () => {
+    registry.killAll();
+    config.clearDaemonInfo();
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+async function cmdNew(flags, passthrough) {
+  await ensureDaemon();
+  const { cols, rows } = parseSize(flags.size);
+  const body = {
+    name: typeof flags.name === 'string' ? flags.name : undefined,
+    cwd: typeof flags.cwd === 'string' ? path.resolve(flags.cwd) : process.cwd(),
+    cols,
+    rows,
+    follow: Boolean(flags.follow),
+  };
+  if (passthrough.length) { body.command = passthrough[0]; body.args = passthrough.slice(1); }
+  const { session } = await api('POST', '/api/sessions', body);
+  process.stdout.write(`session ${session.name} (${session.id}) in ${session.cwd}\n`);
+  if (flags.attach) { attach({ id: session.id, detachKey: flags['detach-key'] }); return; }
+  process.stdout.write(`attach:  code-mirror attach ${session.name}\n`);
+  process.stdout.write(`browser: ${webUrl()}\n`);
+}
+
+async function cmdLs() {
+  const { sessions } = await api('GET', '/api/sessions');
+  if (!sessions.length) { process.stdout.write('no sessions\n'); return; }
+  const rows = sessions.map((s) => [
+    s.id,
+    s.name,
+    s.exited ? `exited(${s.exited.exitCode})` : 'running',
+    `${s.clients} client${s.clients === 1 ? '' : 's'}`,
+    `${s.cols}x${s.rows}${s.follow ? ' follow' : ''}`,
+    s.cwd,
+  ]);
+  const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
+  for (const row of rows) {
+    process.stdout.write(`${row.map((cell, i) => cell.padEnd(widths[i])).join('  ').trimEnd()}\n`);
+  }
+}
+
+/**
+ * Without this the "uninterrupted" promise breaks on the first reboot: the
+ * daemon owns every PTY, so it has to come back on its own. This is the Windows
+ * stand-in for tmux surviving a logout.
+ */
+function cmdAutostart(flags) {
+  if (process.platform !== 'win32') die('autostart is Windows-only');
+  if (flags.remove) {
+    execFileSync('schtasks', ['/Delete', '/TN', TASK_NAME, '/F'], { stdio: 'inherit' });
+    process.stdout.write('autostart removed\n');
+    return;
+  }
+  const command = `"${process.execPath}" "${__filename}" daemon`;
+  execFileSync('schtasks', ['/Create', '/TN', TASK_NAME, '/TR', command, '/SC', 'ONLOGON', '/RL', 'LIMITED', '/F'], { stdio: 'inherit' });
+  process.stdout.write(`autostart installed as scheduled task "${TASK_NAME}"\n`);
+  process.stdout.write('remove it with: code-mirror autostart --remove\n');
+}
+
+async function main() {
+  const [command, ...rest] = process.argv.slice(2);
+  const { flags, positionals, passthrough } = parseArgs(rest);
+
+  switch (command) {
+    case 'daemon': return cmdDaemon(flags);
+    case 'new': return cmdNew(flags, passthrough);
+    case 'ls': return cmdLs();
+    case 'attach': {
+      if (!positionals[0]) die('attach needs a session id or name');
+      if (!(await daemonAlive())) die('daemon is not running');
+      const { sessions } = await api('GET', '/api/sessions');
+      const target = sessions.find((s) => s.id === positionals[0] || s.name === positionals[0]);
+      if (!target) die(`no such session: ${positionals[0]}`);
+      return attach({ id: target.id, detachKey: flags['detach-key'] });
+    }
+    case 'kill': {
+      if (!positionals[0]) die('kill needs a session id or name');
+      await api('DELETE', `/api/sessions/${encodeURIComponent(positionals[0])}`);
+      process.stdout.write(`killed ${positionals[0]}\n`);
+      return;
+    }
+    case 'web': process.stdout.write(`${webUrl()}\n`); return;
+    case 'autostart': return cmdAutostart(flags);
+    case 'stop': {
+      const info = config.readDaemonInfo();
+      if (!info?.pid) die('daemon is not running');
+      try { process.kill(info.pid); } catch { /* already dead */ }
+      config.clearDaemonInfo();
+      process.stdout.write('daemon stopped (sessions terminated)\n');
+      return;
+    }
+    case undefined:
+    case '-h':
+    case '--help':
+    case 'help': process.stdout.write(USAGE); return;
+    default: die(`unknown command: ${command}\n\n${USAGE}`);
+  }
+}
+
+main().catch((err) => die(err.message));

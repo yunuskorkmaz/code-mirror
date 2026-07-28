@@ -1,0 +1,167 @@
+# code-mirror — Mimari
+
+## Amaç
+
+Terminal tabanlı AI ajanlarını (öncelikle Claude Code) **kesintisiz** yönetebilecek bir çalışma
+ortamı. Uzaktan terminal paylaşımı bir araç, amaç değil.
+
+Somut senaryo: Windows makinede bir Claude Code oturumu başlar. Kullanıcı masasından kalkar.
+Telefondan aynı oturuma bağlanır, ne yapıldığını görür, Claude'un sorduğu izin sorusunu
+cevaplar, yeni talimat verir. Oturum bir an bile duraksamaz.
+
+## Problem
+
+- Claude Code kullanıcının terminalinin içinde çalışır; kullanıcı gidince oturum takip edilemez.
+- Claude onay istediğinde uzaktan cevap verilemez.
+- Windows'ta tmux benzeri oturum paylaşımı yoktur.
+- Uzak masaüstü çözümleri bu iş için fazla ağırdır.
+
+## Temel Prensipler
+
+### 1. Bridge terminale sonradan bağlanmaz, terminali oluşturur
+
+Windows'ta çalışan bir ConPTY oturumuna sonradan attach olmak güvenilir değildir — işletim
+sistemi yabancı bir konsolu evlat edinmek için sağlam bir yol sunmaz.
+
+Bu yüzden mevcut terminali paylaşmaya çalışmayız. Kullanıcı Claude Code'u doğrudan değil,
+Bridge üzerinden başlatır. Bridge yeni bir ConPTY açar ve ajanı onun içinde çalıştırır.
+Tüm giriş/çıkış akışı en baştan Bridge'in kontrolündedir.
+
+**Sonuç:** `claude` komutunu doğrudan çalıştırdığın bir oturum bu sisteme dahil edilemez.
+Kabul edilen maliyet budur ve tasarımın en kritik kararıdır.
+
+### 2. Session, process'ten daha önemli bir kavramdır
+
+Process sadece çalışan programdır. Session çalışan **çalışma ortamıdır**:
+
+- ajan process'i ve ConPTY'si
+- otoritatif terminal ekran durumu
+- pencere boyutu ve boyut politikası
+- çalışma dizini
+- bağlı istemciler
+- yaşam döngüsü bilgisi
+
+İstemci process'e değil Session'a bağlanır. Aynı Session'a aynı anda N istemci bağlanabilir.
+
+### 3. İstemci hiçbir zaman Session'ın sahibi değildir
+
+Hiç istemci bağlı olmasa bile Session çalışır. Telefon kapanır, tarayıcı kapanır, ağ kopar —
+Session etkilenmez. Yerel kullanıcı da ayrıcalıklı değildir; o da sadece bir istemcidir.
+
+### 4. Görsel akış ile olay akışı ayrı kanallardır
+
+Terminal çıktısı **görüntülemek** içindir. "Claude onay bekliyor", "bash çalıştırılıyor",
+"dosya düzenlendi" gibi anlamlı olaylar terminal çıktısından **türetilmez**.
+
+Gerekçe: ANSI ekran akışını parse etmek kırılgandır — TUI her sürümde değişir, spinner'lar ve
+kısmi frame'ler araya girer, tek bir metin güncellemesi parser'ı bozar. Aynı bilgi çok daha
+sağlam iki kaynaktan gelir:
+
+- `~/.claude/projects/<proje>/<session-id>.jsonl` — yapılandırılmış transcript, tool call'lar dahil
+- Claude Code **hooks** (`PreToolUse`, `Notification`, `Stop`) — durumu doğrudan bildirir
+
+Bu yüzden olay katmanı ayrı bir besleme olarak tasarlanır, ekran scrape edilmez.
+
+## Katmanlar
+
+```
+İstemciler        tarayıcı (xterm.js) · terminal (code-mirror attach) · [ileride] mobil
+                                    │  WebSocket
+Bridge (daemon)   HTTP + WS  ·  Registry  ·  Session
+                                    │
+Ekran modeli      @xterm/headless — otoritatif ekran durumu
+                                    │
+Terminal katmanı  ConPTY (node-pty)
+                                    │
+AI ajanı          claude.exe (veya herhangi bir terminal tabanlı ajan)
+```
+
+## Kaçınılmaz Kararlar
+
+Aşağıdakiler "sonra düşünürüz" denemeyecek kararlardır; her biri için verilen cevap ve gerekçe.
+
+### Boyut çakışması
+
+İki istemci farklı boyutta bağlıysa PTY kaç sütun olacak?
+
+**Karar: varsayılan `pinned`.** Session oluşturulurken belirlenen boyutta kalır (varsayılan
+120x32). Küçük ekranlı istemci TUI'yi yeniden akıtmaz; tarayıcı gerçek boyutta render edip
+CSS `scale()` ile küçültür — uzaktaki görüntü farklı sarılmış bir kopya değil, sadık bir ayna olur.
+
+`--follow` ile tmux davranışı (en küçük istemciye uy) opt-in olarak açılabilir.
+
+tmux'un varsayılanını almak burada yanlış olurdu: telefon bağlanınca masaüstündeki TUI dağılırdı.
+
+### Geç bağlanan istemcinin ekranı
+
+Ham çıktı geçmişini yeni bir terminale basmak yetmez — TUI bir frame'in ortasındaysa sonuç
+çöp ekrandır.
+
+**Karar: sunucu tarafında otoritatif ekran modeli.** Session, PTY'den gelen her byte'ı
+`@xterm/headless` örneğine de besler. Yeni istemci bağlandığında `SerializeAddon.serialize()`
+ile ekranın tam durumu (imleç, renkler, scrollback dahil) ANSI olarak üretilip tek seferde
+gönderilir. Bağlanma anı diğer istemcileri hiç etkilemez.
+
+Reddedilen alternatif: ham ring buffer replay + PTY'yi 1 sütun sarsıp TUI'yi yeniden çizdirmek.
+Çalışır ama bağlı olan herkesin ekranını titretir ve büyük geçmişte yavaştır.
+
+### Eşzamanlı yazma
+
+İki istemci aynı anda yazarsa byte'lar satır ortasında iç içe geçer. Bu, tek bir PTY'de
+kaçınılmazdır.
+
+**Karar:** engellenmez, görünür kılınır. Bağlı istemci sayısı ve son yazan istemci tüm
+istemcilere yayınlanır. Yazma kilidi ilerideki bir faza bırakılmıştır.
+
+### Bağlantı kopması
+
+Mobil bağlantı sürekli düşer (ekran kilidi, hücresel↔wifi geçişi). İstemci tarafı bunu
+normal kabul etmelidir.
+
+**Karar:** web istemcisi üstel geri çekilmeli otomatik reconnect yapar. Yeniden bağlanma
+ekran snapshot'ı ile başladığı için kaçırılan çıktı sorun değildir.
+
+### Dayanıklılık
+
+Bridge ölürse tüm Session'lar ölür. "Kesintisiz" iddiası ilk yeniden başlatmada çökmesin diye
+daemon'un kullanıcı oturumundan bağımsız yaşaması gerekir.
+
+**Karar:** `code-mirror autostart` komutu daemon'u logon'da başlayan bir Windows Scheduled
+Task olarak kurar. Bu, tmux server'ının Linux'taki dayanıklılığının Windows karşılığıdır.
+
+Süreç düzeyinde daha güçlü bir dayanıklılık (daemon çökse bile PTY'nin yaşaması) Windows'ta
+pratik değildir; kabul edilen sınırdır.
+
+### Kimlik doğrulama
+
+Daemon varsayılan olarak `127.0.0.1`'e bind edilir ve uzak erişim SSH tüneli üzerinden yapılır.
+Bu kurulumda porta ulaşabilen zaten makinede oturum açmış demektir.
+
+**Karar: varsayılan olarak auth yok.** Loopback dışına bind edildiğinde kullanılmak üzere
+opsiyonel `--token` bayrağı bulunur. Token verilmediyse hiçbir istemci token sormaz.
+
+## Genişletilebilirlik
+
+Terminal katmanı zaten ajandan bağımsızdır — orası sadece `argv`'dir. Claude Code ile başka bir
+ajan arasındaki fark ConPTY'de değil, **olay çıkarımındadır**.
+
+Bu yüzden Adapter kavramı terminal katmanına değil **olay katmanına** aittir. Terminal katmanına
+Adapter koymak boş bir soyutlama olurdu. Adapter'lar, Faz 2'de olay beslemesi eklendiğinde
+hayata geçer.
+
+## Yol Haritası
+
+**Faz 1 — Ayna (mevcut kapsam)**
+Session yönetimi, ConPTY sahipliği, çok istemcili çift yönlü ayna, ekran snapshot'ı,
+tarayıcı + terminal istemcileri, logon autostart.
+
+**Faz 2 — Olaylar**
+JSONL transcript takibi ve Claude Code hooks üzerinden yapılandırılmış olay akışı.
+Ajan başına Adapter. "Onay bekleniyor" durumunun UI'da ayrı gösterimi.
+
+**Faz 3 — Bildirim ve çoklu oturum**
+Push bildirimleri, session listesi/geçiş UI'ı, salt-okunur istemciler, yazma kilidi.
+
+**Faz 4 — Kayıt ve zengin UI**
+Zaman damgalı kayıt ve replay, dosya değişikliklerinin canlı gösterimi, tool kullanım geçmişi,
+MCP entegrasyonlarının görselleştirilmesi.

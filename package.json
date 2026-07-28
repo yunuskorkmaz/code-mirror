@@ -1,0 +1,33 @@
+{
+  "name": "code-mirror",
+  "version": "0.1.0",
+  "description": "Mirror a live Claude Code session on Windows to a browser or another terminal, without interrupting it",
+  "main": "src/server.js",
+  "bin": {
+    "code-mirror": "bin/code-mirror.js"
+  },
+  "scripts": {
+    "daemon": "node bin/code-mirror.js daemon",
+    "test": "node --test --test-force-exit \"test/*.test.js\""
+  },
+  "keywords": [
+    "claude-code",
+    "pty",
+    "conpty",
+    "terminal",
+    "mirror"
+  ],
+  "license": "MIT",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/addon-serialize": "^0.13.0",
+    "@xterm/headless": "^5.5.0",
+    "@xterm/xterm": "^5.5.0",
+    "node-pty": "^1.1.0",
+    "ws": "^8.21.1"
+  }
+}
