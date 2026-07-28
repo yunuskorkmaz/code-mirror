@@ -256,6 +256,13 @@ the window, it shrinks the visual viewport, so the body is `position: fixed` and
 `visualViewport.height` with a `translateY` for `offsetTop`. Reverting to normal flow puts the terminal
 and the key bar underneath the keyboard.
 
+**Predictive typing is switched off on xterm's helper textarea** (`disablePrediction()`). A phone
+keyboard holds keystrokes in its own composition buffer and commits them only on a space, so the
+terminal receives nothing until then — the letters sit in the suggestion bar while xterm paints an
+in-progress composition over whatever is below the cursor. `inputmode=url` is the attribute Gboard
+actually respects. Intercepting the composition events instead means fighting xterm for the same
+textarea, and getting that half-right sends every character twice.
+
 **Tap-to-move must suppress xterm's own mouse handling, not defer to it.** Agent TUIs turn mouse
 reporting on (Claude Code reports `activeProtocol: "ANY"`), so a tap is swallowed as a mouse event the
 application does not act on and the cursor never moves. `suppressNativeMouse()` stops the event in the

@@ -138,6 +138,7 @@ function buildTerminal() {
   fitAddon = new FitAddon.FitAddon();
   term.loadAddon(fitAddon);
   term.open(screenEl);
+  disablePrediction();
 
   // Everything the user types — soft keyboard included — passes through the
   // sticky modifiers before it reaches the wire.
@@ -147,6 +148,34 @@ function buildTerminal() {
   });
 
   term.onCursorMove(() => { if (mode === 'read') scrollToCursor(); });
+}
+
+/**
+ * Stop the phone keyboard from composing.
+ *
+ * A predictive keyboard holds keystrokes in its own buffer and only commits them
+ * on a space, so a terminal receives nothing until then — the letters sit in the
+ * suggestion bar while xterm paints an in-progress composition over whatever
+ * happens to be below the cursor. Prediction is unwanted in a terminal anyway:
+ * there is no word being written, there is a command being sent.
+ *
+ * `inputmode=url` is the lever that actually works on Android — it is the one
+ * field type Gboard will not try to predict into — and the rest are honoured by
+ * other keyboards. Intercepting the composition events instead was tempting but
+ * fights xterm for the same textarea, and getting it half-right sends every
+ * character twice.
+ */
+function disablePrediction() {
+  const textarea = screenEl.querySelector('.xterm-helper-textarea');
+  if (!textarea) return;
+  for (const [name, value] of Object.entries({
+    autocomplete: 'off',
+    autocorrect: 'off',
+    autocapitalize: 'none',
+    spellcheck: 'false',
+    inputmode: 'url',
+    enterkeyhint: 'send',
+  })) textarea.setAttribute(name, value);
 }
 
 /** Cell size measured from the rendered grid rather than xterm internals. */
