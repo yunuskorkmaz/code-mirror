@@ -108,13 +108,27 @@ phone reopens the page. `sw.js` must stay served from the root path or its scope
 and push needs a secure context — over an SSH tunnel the page is localhost, which qualifies, but a bare
 LAN IP over http does not.
 
-**Claude Code repaints its viewport in place, so an agent session accumulates no terminal scrollback.**
-Measured, not assumed: `historyLines` (the headless screen's `baseY`) stays at 0 for a Claude Code
-session even after pages of output, while a `cmd.exe` session accumulates normally. No amount of
-scrolling — touch, arrow keys, or buttons — can show earlier conversation, because it was never pushed
-into the buffer. **The activity log is the history**, which is why `TEXT_LIMIT` keeps whole prompts and
-replies rather than one-line summaries. Do not "fix" scrolling to solve a missing-history report without
-checking `historyLines` first.
+**An agent session gets its history from a grid taller than the screen, not from scrollback.**
+
+Measured: `historyLines` (the headless screen's `baseY`) stays at 0 for a Claude Code session even after
+120 lines of output, while `cmd.exe` on the same PTY accumulates normally. The stream explains why —
+Claude Code redraws its whole frame each time (13 frames of 24 rows produced 315 line feeds, 310
+`ESC[K`, and 15 absolute cursor moves), so content is rewritten inside the frame and never pushed past
+the top. ConPTY only forwards what the application draws, so the scrolled-off lines a desktop console
+would keep never reach us at all. `useConptyDll` does not change this.
+
+The fix is therefore not a scrolling mechanism but geometry: `viewportGrid()` sizes the session
+`HISTORY_FACTOR`× taller than the visible rows, so earlier output stays inside the grid where it can
+simply be scrolled to. Width still matches the screen, so nothing pans sideways.
+
+This means two different things can hold history, and both must work: a shell keeps it in xterm's
+scrollback (`baseY > 0`), an agent keeps it in the off-screen part of the grid (`stage.scrollHeight >
+clientHeight`). The `⇞`/`⇟` buttons move whichever exists. The activity log remains the record of the
+conversation itself, which is why `TEXT_LIMIT` keeps whole prompts and replies.
+
+**Following the cursor must read the scroll position synchronously.** A flag maintained from the stage's
+`scroll` event is delivered a frame late, and an agent repaint arriving in between drags the reader back
+down — which is exactly the "I scrolled up and it jumped back" failure.
 
 **Transcript discovery never gives up.** Claude Code writes the transcript on the first real prompt, not
 at startup, so a session that is started and picked up from a phone an hour later has no transcript for

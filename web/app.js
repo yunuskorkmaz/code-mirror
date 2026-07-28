@@ -153,9 +153,17 @@ function scrollToCursor() {
   if (!term || mode !== 'read') return;
   const buffer = term.buffer.active;
   // Reading back through history is a deliberate act; do not drag the view back
-  // to the cursor every time the agent repaints its status line.
+  // to the cursor every time the agent repaints its status line. Both places
+  // history can live have to be respected: xterm's scrollback for a shell, and
+  // a scrolled-up stage for an agent whose grid is taller than the screen.
   if (buffer.viewportY < buffer.baseY) return;
   const { w, h } = cellSize();
+  // Read the position now rather than trusting a flag set from the scroll
+  // event: that event is delivered a frame late, and a repaint arriving in
+  // between would drag the reader back down before the flag had been updated.
+  const slack = h * 2;
+  const atLiveEnd = stageEl.scrollTop + stageEl.clientHeight >= stageEl.scrollHeight - slack;
+  if (!atLiveEnd) return;
   const x = buffer.cursorX * w;
   const y = buffer.cursorY * h;
   const padX = w * 3;
@@ -225,13 +233,27 @@ function setMode(next, byUser = false) {
   layout();
 }
 
-/** How many cells of the current font actually fit on this screen. */
+/** Rows of history to keep beyond what the screen shows. */
+const HISTORY_FACTOR = 4;
+
+/**
+ * The grid to give the session for this screen: wide enough to need no sideways
+ * panning, and deliberately *taller* than the viewport.
+ *
+ * ConPTY never hands us the lines an agent scrolls past the top — Claude Code
+ * repaints its whole frame each time, so nothing is ever pushed into scrollback
+ * and there is nothing to scroll back to (measured: a shell accumulates history
+ * on the same PTY, an agent does not). Making the terminal taller than the
+ * screen keeps that history inside the frame, where it can simply be scrolled.
+ */
 function viewportGrid() {
   const { w, h } = cellSize();
   if (!w || !h) return null;
+  const visibleRows = Math.max(1, Math.floor(stageEl.clientHeight / h));
   return {
     cols: clamp(Math.floor(stageEl.clientWidth / w), 40, 400),
-    rows: clamp(Math.floor(stageEl.clientHeight / h), 10, 200),
+    rows: clamp(visibleRows * HISTORY_FACTOR, 24, 400),
+    visibleRows,
   };
 }
 
@@ -275,7 +297,7 @@ function maybeSuggestResize() {
     const grid = viewportGrid();
     if (grid) {
       control({ t: 'setsize', cols: grid.cols, rows: grid.rows });
-      toast(`fitted the session to this screen (${grid.cols}×${grid.rows})`, 3600);
+      toast(`fitted to this screen, with ${grid.rows - grid.visibleRows} rows of history above`, 3800);
     }
     return;
   }
@@ -547,15 +569,18 @@ for (const button of document.querySelectorAll('#keys button[data-scroll]')) {
   button.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();
     if (!term) return;
-    const buffer = term.buffer.active;
-    // An agent that repaints in place leaves no scrollback, so say where the
-    // history actually is rather than moving nothing and looking broken.
-    if (buffer.baseY === 0) {
-      toast(session?.adapter ? 'no terminal history — “log” has the conversation' : 'nothing to scroll back to');
+    const up = button.dataset.scroll === 'up';
+    const page = Math.max(1, Math.floor(stageEl.clientHeight / cellSize().h) - 2);
+
+    // History lives in two different places depending on the program. A shell
+    // pushes it into scrollback; an agent repaints its frame, so its history is
+    // the part of the grid above the viewport. Move whichever exists.
+    if (term.buffer.active.baseY > 0) { term.scrollLines(up ? -page : page); return; }
+    if (stageEl.scrollHeight > stageEl.clientHeight + 2) {
+      stageEl.scrollTop += (up ? -page : page) * cellSize().h;
       return;
     }
-    const page = Math.max(1, term.rows - 2);
-    term.scrollLines(button.dataset.scroll === 'up' ? -page : page);
+    toast(session?.adapter ? 'no history yet — “log” has the conversation' : 'nothing to scroll back to');
   });
 }
 

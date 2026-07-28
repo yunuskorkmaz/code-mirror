@@ -50,12 +50,12 @@
      to scroll. */
   #stage { flex: 1 1 auto; position: relative; min-height: 0; overflow: hidden;
     display: flex; align-items: center; justify-content: center; }
-  /* Horizontal only. Vertical belongs to xterm's own viewport, which is where
-     the scrollback lives — two nested vertical scrollers made a swipe up pan
-     the grid instead of reaching the history. scrollTop is still settable
-     programmatically, so keeping the cursor in view still works. */
-  body.read #stage { display: block; overflow-x: auto; overflow-y: hidden;
-    touch-action: pan-x; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  /* Both axes scroll. In practice only one is ever scrollable at a time: a
+     shell keeps its history in xterm's scrollback and its grid fits, while an
+     agent repaints its frame and keeps its history in a grid taller than the
+     screen. So the nested scrollers never compete for the same gesture. */
+  body.read #stage { display: block; overflow: auto; touch-action: pan-x pan-y;
+    -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   #screen { transform-origin: center center; }
   body.read #screen { transform: none !important; width: max-content; }
 
