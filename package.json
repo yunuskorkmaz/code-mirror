@@ -28,6 +28,7 @@
     "@xterm/headless": "^5.5.0",
     "@xterm/xterm": "^5.5.0",
     "node-pty": "^1.1.0",
+    "web-push": "^3.6.7",
     "ws": "^8.21.1"
   }
 }

@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomBytes } = require('crypto');
+const { EventEmitter } = require('events');
 const pty = require('node-pty');
 
 const { Screen } = require('./screen');
@@ -46,8 +47,9 @@ function agentEnv(extra) {
  * outlives every client. When the last viewer disconnects the agent keeps
  * working — that is the entire point of the project.
  */
-class Session {
+class Session extends EventEmitter {
   constructor({ name, cwd, cols, rows, command, args = [], env, follow = false }) {
+    super();
     this.id = randomBytes(4).toString('hex');
     this.name = name || `s-${this.id}`;
     this.cwd = cwd;
@@ -92,6 +94,9 @@ class Session {
     });
 
     this.events = new EventLog();
+    this.lastStatus = null;
+    /** When set, only this client's input reaches the PTY. */
+    this.lock = null;
     this.adapter = ADAPTERS.find((a) => a.matches(command)) || null;
     this.feed = this.adapter?.createFeed({ cwd, startedAt: this.createdAt }) || null;
     this.feedUnavailable = null;
@@ -103,6 +108,13 @@ class Session {
     if (!event) return;
     const state = this.events.state();
     for (const client of this.clients) client.control({ t: 'event', event, state });
+    // Emitted for whoever cares about transitions — notifications, in practice.
+    // The session itself stays unaware of how they are delivered.
+    if (state.status !== this.lastStatus) {
+      const previous = this.lastStatus;
+      this.lastStatus = state.status;
+      this.emit('state', { session: this, state, previous });
+    }
   }
 
   /** Hooks report what the transcript cannot: that the agent is waiting on a human. */
@@ -124,12 +136,14 @@ class Session {
 
   detach(client) {
     this.clients.delete(client);
+    // A lock must never outlive the client holding it.
+    if (this.lock?.clientId === client.id) this.releaseLock(client);
     this.#applySize();
     this.#broadcastPeers();
   }
 
   #broadcastPeers() {
-    const peers = [...this.clients].map((c) => ({ id: c.id, label: c.label }));
+    const peers = [...this.clients].map((c) => ({ id: c.id, label: c.label, role: c.role }));
     for (const client of this.clients) {
       client.control({ t: 'peers', n: peers.length, peers, you: client.id });
     }
@@ -164,13 +178,26 @@ class Session {
     this.#applySize();
   }
 
+  /** Why this client's input would be refused, or null if it is allowed through. */
+  refusalFor(client) {
+    if (client?.role === 'viewer') return 'read-only';
+    if (this.lock && client && this.lock.clientId !== client.id) return `locked by ${this.lock.label}`;
+    return null;
+  }
+
   /**
    * Two clients typing at once interleave bytes mid-line — unavoidable with a
-   * single PTY. Rather than lock input, announce who typed last so the other
-   * viewers can see that someone else is driving.
+   * single PTY. Input is open by default and the last writer is announced, so
+   * everyone can see who is driving; a client that wants exclusivity takes the
+   * lock explicitly.
    */
   write(data, client) {
-    if (this.exited) return;
+    if (this.exited) return false;
+    const refusal = this.refusalFor(client);
+    if (refusal) {
+      client?.control({ t: 'refused', reason: refusal });
+      return false;
+    }
     this.pty.write(data);
     const writer = client?.id ?? null;
     if (writer && writer !== this.lastWriter) {
@@ -178,6 +205,32 @@ class Session {
       for (const other of this.clients) {
         if (other !== client) other.control({ t: 'writer', id: writer, label: client.label });
       }
+    }
+    return true;
+  }
+
+  /**
+   * Exclusive input. Held until released or until the holder disconnects — a
+   * lock that outlives its owner would strand the session.
+   */
+  acquireLock(client) {
+    if (client.role === 'viewer') return { ok: false, reason: 'read-only' };
+    if (this.lock && this.lock.clientId !== client.id) return { ok: false, reason: `locked by ${this.lock.label}` };
+    this.lock = { clientId: client.id, label: client.label, at: Date.now() };
+    this.#broadcastLock();
+    return { ok: true, lock: this.lock };
+  }
+
+  releaseLock(client) {
+    if (!this.lock || (client && this.lock.clientId !== client.id)) return false;
+    this.lock = null;
+    this.#broadcastLock();
+    return true;
+  }
+
+  #broadcastLock() {
+    for (const client of this.clients) {
+      client.control({ t: 'lock', lock: this.lock, held: this.lock?.clientId === client.id });
     }
   }
 
@@ -207,6 +260,7 @@ class Session {
       createdAt: this.createdAt,
       exited: this.exited,
       adapter: this.adapter?.id || null,
+      lock: this.lock,
       state: { ...this.events.state(), unavailable: this.feedUnavailable },
     };
   }

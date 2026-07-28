@@ -32,6 +32,10 @@ new options
 
 attach options
   --detach-key <k>  e.g. ctrl-] (default: ctrl-\\)
+  --read-only       watch without being able to type
+
+notifications
+  code-mirror notify --test                             push a test notification to subscribers
 
 environment
   CODE_MIRROR_HOME   state directory (default: ~/.code-mirror)
@@ -262,7 +266,7 @@ async function main() {
       const { sessions } = await api('GET', '/api/sessions');
       const target = sessions.find((s) => s.id === positionals[0] || s.name === positionals[0]);
       if (!target) die(`no such session: ${positionals[0]}`);
-      return attach({ id: target.id, detachKey: flags['detach-key'] });
+      return attach({ id: target.id, detachKey: flags['detach-key'], readOnly: Boolean(flags['read-only']) });
     }
     case 'kill': {
       if (!positionals[0]) die('kill needs a session id or name');
@@ -275,6 +279,14 @@ async function main() {
       return cmdEvents(positionals[0]);
     }
     case 'hooks': return cmdHooks();
+    case 'notify': {
+      if (!flags.test) die('notify currently only supports --test');
+      const result = await api('POST', '/api/push/test');
+      process.stdout.write(`sent to ${result.sent} device${result.sent === 1 ? '' : 's'}`);
+      process.stdout.write(result.pruned ? `, pruned ${result.pruned} dead\n` : '\n');
+      if (!result.sent) process.stdout.write('open the web UI and press "notify" on the device you want alerted\n');
+      return;
+    }
     case 'web': process.stdout.write(`${webUrl()}\n`); return;
     case 'autostart': return cmdAutostart(flags);
     case 'stop': {

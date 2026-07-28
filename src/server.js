@@ -4,9 +4,11 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { randomBytes } = require('crypto');
+const { EventEmitter } = require('events');
 const { WebSocketServer } = require('ws');
 
 const { Session } = require('./session');
+const { PushService } = require('./push');
 const config = require('./config');
 
 const WEB_DIR = path.join(__dirname, '..', 'web');
@@ -20,13 +22,16 @@ const VENDOR = {
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 
-class Registry {
+class Registry extends EventEmitter {
   constructor() {
+    super();
     this.sessions = new Map();
   }
 
   create(opts) {
     const session = new Session(opts);
+    // Re-emitted so subscribers watch one object instead of every session.
+    session.on('state', (payload) => this.emit('state', payload));
     this.sessions.set(session.id, session);
     return session;
   }
@@ -110,14 +115,31 @@ function serveStatic(res, file) {
 function startServer({ host = config.DEFAULT_HOST, port = config.DEFAULT_PORT, defaultCommand, token = null }) {
   const registry = new Registry();
   const authorized = config.makeAuthorizer(token);
+  const push = new PushService();
   const server = http.createServer(handleHttp);
   const wss = new WebSocketServer({ noServer: true });
+
+  /**
+   * Notify only when a session starts waiting on a human. Every other
+   * transition is something the agent is doing on its own, and a phone that
+   * buzzes for those is a phone that gets muted.
+   */
+  registry.on('state', ({ session, state }) => {
+    if (state.status !== 'awaiting-input') return;
+    push.send({
+      title: `${session.name} needs you`,
+      body: state.message || 'Claude is waiting for an answer.',
+      sessionId: session.id,
+    }).catch(() => { /* a phone being unreachable is not the daemon's problem */ });
+  });
 
   async function handleHttp(req, res) {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
 
     if (url.pathname === '/' || url.pathname === '/index.html') return serveStatic(res, path.join(WEB_DIR, 'index.html'));
     if (url.pathname === '/app.js') return serveStatic(res, path.join(WEB_DIR, 'app.js'));
+    // The service worker must be served from the root to control the whole scope.
+    if (url.pathname === '/sw.js') return serveStatic(res, path.join(WEB_DIR, 'sw.js'));
     if (VENDOR[url.pathname]) return serveStatic(res, VENDOR[url.pathname]);
 
     // No-op unless the daemon was started with an explicit token.
@@ -154,6 +176,29 @@ function startServer({ host = config.DEFAULT_HOST, port = config.DEFAULT_PORT, d
       } catch (err) {
         return sendJson(res, 500, { error: `spawn failed: ${err.message}` });
       }
+    }
+
+    if (url.pathname === '/api/push/key' && req.method === 'GET') {
+      return sendJson(res, 200, { publicKey: push.publicKey });
+    }
+
+    if (url.pathname === '/api/push/subscribe' && req.method === 'POST') {
+      let body;
+      try { body = await readBody(req); } catch { return sendJson(res, 400, { error: 'bad body' }); }
+      try { return sendJson(res, 201, { subscriptions: push.subscribe(body) }); } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+
+    if (url.pathname === '/api/push/subscribe' && req.method === 'DELETE') {
+      let body;
+      try { body = await readBody(req); } catch { return sendJson(res, 400, { error: 'bad body' }); }
+      return sendJson(res, 200, { removed: push.unsubscribe(body.endpoint) });
+    }
+
+    if (url.pathname === '/api/push/test' && req.method === 'POST') {
+      const result = await push.send({ title: 'code-mirror', body: 'Notifications are working.', sessionId: null });
+      return sendJson(res, 200, result);
     }
 
     // Claude Code hooks are shell commands, so they arrive as a plain POST of
@@ -202,6 +247,9 @@ function startServer({ host = config.DEFAULT_HOST, port = config.DEFAULT_PORT, d
     const client = {
       id: randomBytes(3).toString('hex'),
       label: url.searchParams.get('label') || 'client',
+      // A viewer can watch everything and change nothing. Enforced server-side:
+      // a client cannot promote itself by editing its own UI.
+      role: url.searchParams.get('role') === 'viewer' ? 'viewer' : 'writer',
       cols: Number(url.searchParams.get('cols')) || 0,
       rows: Number(url.searchParams.get('rows')) || 0,
       // Output produced while the snapshot is being serialized is held back so
@@ -225,6 +273,11 @@ function startServer({ host = config.DEFAULT_HOST, port = config.DEFAULT_PORT, d
         session.clientResized();
       } else if (msg.t === 'refresh') {
         session.snapshot().then((s) => raw(Buffer.from(s, 'utf8')));
+      } else if (msg.t === 'lock') {
+        const result = session.acquireLock(client);
+        if (!result.ok) client.control({ t: 'refused', reason: result.reason });
+      } else if (msg.t === 'unlock') {
+        session.releaseLock(client);
       }
     });
 
@@ -236,6 +289,7 @@ function startServer({ host = config.DEFAULT_HOST, port = config.DEFAULT_PORT, d
       t: 'hello',
       session: session.toJSON(),
       clientId: client.id,
+      role: client.role,
       events: session.events.recent(30),
       state: session.events.state(),
     });

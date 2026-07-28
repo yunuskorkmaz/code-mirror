@@ -169,8 +169,22 @@ Bu fazda öğrenilen iki şey mimariye geri işlendi:
   oturumu aynı proje dizininde yaşar ve sürekli yazıldığı için `mtime`'a göre hep "en taze"
   görünür. Ayrım oluşturulma zamanıyla yapılır; ayrıca aynı dosyaya iki feed kilitlenemez.
 
-**Faz 3 — Bildirim ve çoklu oturum**
-Push bildirimleri, session listesi/geçiş UI'ı, salt-okunur istemciler, yazma kilidi.
+**Faz 3 — Bildirim ve erişim denetimi (tamamlandı)**
+Web Push bildirimleri (VAPID, service worker, kalıcı abonelikler), salt-okunur istemciler,
+münhasır yazma kilidi, bildirimden oturuma sıçrama.
+
+Kararlar:
+
+- **Bildirim yalnızca `awaiting-input`'a *geçişte* atılır**, durumun kendisinde değil. Aynı hook
+  tekrarlandığında yeniden bildirim gitmez; tek soru için iki kez titreyen telefon, susturulan
+  telefondur.
+- **Salt-okunur sunucu tarafında zorlanır.** İstemci kendi arayüzünü düzenleyerek yetki
+  yükseltemez; bayt PTY'ye hiç ulaşmaz.
+- **Kilit sahibiyle birlikte ölür.** Sahibinden uzun yaşayan bir kilit, kimsenin yazamadığı bir
+  oturum bırakırdı.
+- **Bildirim harici bir servisten geçmez.** VAPID anahtarları daemon'da üretilir; dışarı çıkan tek
+  şey tarayıcının kendi push servisinin ilettiği şifreli yüktür. Karşılığında güvenli bağlam
+  gerekir — SSH tüneli üzerinden localhost bunu sağlar, çıplak LAN IP'si sağlamaz.
 
 **Faz 4 — Kayıt ve zengin UI**
 Zaman damgalı kayıt ve replay, dosya değişikliklerinin canlı gösterimi, tool kullanım geçmişi,

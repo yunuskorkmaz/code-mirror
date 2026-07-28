@@ -23,6 +23,12 @@
   #status { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
   #status.live { color: #6ee7a8; }
   #status.dead { color: #f08c8c; }
+  button.on { border-color: #6ea8fe; color: #9cc4ff; }
+  #toast { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+    background: #2a2027; border: 1px solid #6b3f4a; color: #ffc9c9; padding: 7px 14px;
+    border-radius: 6px; font-size: 12px; opacity: 0; pointer-events: none;
+    transition: opacity .18s; z-index: 5; }
+  #toast.on { opacity: 1; }
 
   #activity { display: none; align-items: center; gap: 8px; padding: 6px 12px;
     background: #10161c; border-bottom: 1px solid var(--line); flex: 0 0 auto; font-size: 12px; }
@@ -52,6 +58,8 @@
     <div class="brand">code-mirror <em id="peer"></em></div>
     <div class="spacer"></div>
     <select id="sessions" title="session"></select>
+    <button id="notify" title="notify this device when a session needs you">notify</button>
+    <button id="lock" title="take exclusive input">lock</button>
     <button id="refresh" title="resend the current screen">refresh</button>
     <div id="status">connecting…</div>
   </header>
@@ -63,7 +71,7 @@
     <span id="elapsed"></span>
   </div>
 
-  <div id="stage"><div id="screen"></div></div>
+  <div id="stage"><div id="screen"></div><div id="toast"></div></div>
 
   <div id="keys">
     <button data-seq="\x1b">Esc</button>

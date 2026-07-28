@@ -25,6 +25,8 @@ node bin/code-mirror.js attach work             # mirror into this terminal (Ctr
 node bin/code-mirror.js web                     # print the browser URL
 node bin/code-mirror.js events work             # derived activity and current state
 node bin/code-mirror.js hooks                   # print the hook config (never installs it)
+node bin/code-mirror.js attach work --read-only # watch without being able to type
+node bin/code-mirror.js notify --test           # push a test notification to subscribers
 node bin/code-mirror.js kill work
 ```
 
@@ -90,6 +92,22 @@ collapse it into a bare status string — presenting a heuristic as a fact is ex
 event layer exists to avoid. When the transcript never turns up, the feed emits `unavailable` and the
 session reports it, rather than reporting a confident `idle`.
 
+**Read-only is enforced server-side.** `role=viewer` is read off the attach URL and checked in
+`Session.refusalFor()`; a client cannot promote itself by editing its own UI. The same method enforces
+the exclusive-input lock, which is released when its holder disconnects — a lock that outlived its owner
+would strand the session with nobody able to type.
+
+**Notifications fire on the transition into `awaiting-input`, never on the state itself.** `Session`
+emits `state` only when the status actually changes, and `Registry` re-emits it. Repeating a hook must
+not re-notify: a phone that buzzes twice for one question is a phone that gets muted. `Session` knows
+nothing about how notifications are delivered — keep the push wiring in `src/server.js`.
+
+**Push subscriptions are persisted to `~/.code-mirror/push-subscriptions.json`.** A phone subscribes
+once, not once per daemon lifetime; the autostart task means the daemon restarts more often than the
+phone reopens the page. `sw.js` must stay served from the root path or its scope will not cover the app,
+and push needs a secure context — over an SSH tunnel the page is localhost, which qualifies, but a bare
+LAN IP over http does not.
+
 **Transcript discovery matches on birth time, not modification time.** A Claude Code session the user
 started themselves lives in the same project directory and is written to constantly, so by mtime it
 always looks freshest. `BIRTHTIME_TOLERANCE_MS` is deliberately small: a session records its start before
@@ -140,3 +158,10 @@ The web UI is dependency-free beyond xterm, which is served straight out of `nod
 `layout()` in `web/app.js` fits a pinned session by adjusting the **font size**, not by CSS-scaling the
 grid; scaling up a canvas-rendered terminal blurs it, and the viewport is usually larger than the session
 on desktop. A CSS `scale()` only absorbs the remainder once the font has bottomed out on a narrow phone.
+
+The activity strip is hidden entirely when a session has no adapter. A plain shell has nothing being
+observed, so reporting an inferred state for it would be inventing information.
+
+Tests that measure byte counts must call `settle()` first: a marker string shows up in the echo of the
+typed characters before the command has run, so a naive `waitFor` returns mid-command and the trailing
+output arrives later, looking like interference.

@@ -67,6 +67,19 @@ async function waitFor(predicate, ms = 10000) {
 }
 
 /**
+ * Wait until a client stops receiving output. A marker string appears in the
+ * echo of the typed characters before the command has actually run, so anything
+ * that measures byte counts must wait for the shell to finish talking first.
+ */
+async function settle(client, quietMs = 500) {
+  let last = -1;
+  while (last !== client.seen.text.length) {
+    last = client.seen.text.length;
+    await new Promise((r) => setTimeout(r, quietMs));
+  }
+}
+
+/**
  * Bytes written before cmd.exe has attached its input can be swallowed by
  * ConPTY, which made these tests race the shell's startup instead of exercising
  * the mirror. Wait for a prompt before typing.
@@ -104,13 +117,14 @@ test('a late client is handed the current screen, not a byte replay', async () =
   early.ws.send(Buffer.from('echo EARLY_OUTPUT\r'), { binary: true });
   assert.ok(await waitFor(() => early.seen.text.includes('EARLY_OUTPUT')));
 
+  await settle(early);
   const before = early.seen.text.length;
   const late = await open(session.id);
   assert.ok(await waitFor(() => late.seen.text.includes('EARLY_OUTPUT')), 'late client got no screen state');
 
   // Serializing state must not perturb anyone already watching: no resize
   // jiggle, no rebroadcast. The early client should receive nothing extra.
-  await new Promise((r) => setTimeout(r, 400));
+  await new Promise((r) => setTimeout(r, 600));
   assert.strictEqual(early.seen.text.length, before, 'attaching disturbed an existing client');
 
   early.ws.close();

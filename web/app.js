@@ -17,6 +17,7 @@ let session = null;
 let currentId = null;
 let retry = 0;
 let retryTimer = null;
+let lockHeld = false;
 
 if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
 
@@ -73,7 +74,9 @@ const escapeHtml = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<
  */
 function renderState() {
   const strip = $('activity');
-  if (!state) { strip.className = ''; return; }
+  // With no adapter there is no activity feed, so there is nothing to report —
+  // showing an inferred state for a plain shell would be inventing information.
+  if (!state || !session?.adapter) { strip.className = ''; return; }
   strip.className = `on ${state.status}`;
 
   const label = state.status === 'awaiting-input' ? 'Waiting for you'
@@ -169,6 +172,9 @@ function connect(id, { fresh = true } = {}) {
     if (msg.t === 'hello') {
       session = msg.session;
       state = msg.state || null;
+      lockHeld = false;
+      $('lock').textContent = 'lock';
+      $('lock').classList.toggle('on', Boolean(session.lock));
       setStatus(`live · ${session.cols}×${session.rows}`, 'live');
       renderState();
       layout();
@@ -183,6 +189,13 @@ function connect(id, { fresh = true } = {}) {
       peerEl.textContent = msg.n > 1 ? `· ${msg.n} viewers` : '';
     } else if (msg.t === 'writer') {
       peerEl.textContent = `· ${msg.label} is typing`;
+    } else if (msg.t === 'lock') {
+      lockHeld = msg.held;
+      $('lock').textContent = lockHeld ? 'unlock' : 'lock';
+      $('lock').classList.toggle('on', Boolean(msg.lock));
+      if (msg.lock && !msg.held) toast(`input locked by ${msg.lock.label}`);
+    } else if (msg.t === 'refused') {
+      toast(`input refused — ${msg.reason}`);
     } else if (msg.t === 'exit') {
       setStatus(`exited (${msg.code})`, 'dead');
     }
@@ -218,6 +231,71 @@ $('refresh').addEventListener('click', () => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: 'refresh' }));
 });
 
+let toastTimer = null;
+function toast(text) {
+  const el = $('toast');
+  el.textContent = text;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), 2600);
+}
+
+$('lock').addEventListener('click', () => {
+  if (socket?.readyState !== WebSocket.OPEN) return;
+  socket.send(JSON.stringify({ t: lockHeld ? 'unlock' : 'lock' }));
+});
+
+// A VAPID public key arrives base64url-encoded; the subscribe API wants bytes.
+function decodeKey(base64url) {
+  const padded = (base64url + '='.repeat((4 - (base64url.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(padded);
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+/**
+ * Subscribing must be driven by a click: browsers refuse a notification
+ * permission prompt that no one asked for.
+ */
+async function enableNotifications() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    toast('this browser has no push support');
+    return;
+  }
+  // Service workers require a secure context. Over an SSH tunnel the page is
+  // localhost, which counts; a raw LAN IP over http does not.
+  if (!window.isSecureContext) {
+    toast('needs https or an ssh tunnel to localhost');
+    return;
+  }
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') { toast('notifications blocked'); return; }
+
+  const registration = await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  const { publicKey } = await (await fetch(withToken(new URL('/api/push/key', location.href)))).json();
+  const subscription = await registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: decodeKey(publicKey),
+  });
+  await fetch(withToken(new URL('/api/push/subscribe', location.href)), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(subscription),
+  });
+  $('notify').classList.add('on');
+  toast('this device will be notified');
+}
+
+$('notify').addEventListener('click', () => enableNotifications().catch((err) => toast(err.message)));
+
+// Tapping a notification asks the page to switch to that session.
+navigator.serviceWorker?.addEventListener('message', (ev) => {
+  if (ev.data?.t === 'open-session' && ev.data.sessionId) {
+    sessionsEl.value = ev.data.sessionId;
+    connect(ev.data.sessionId);
+  }
+});
+
 sessionsEl.addEventListener('change', () => connect(sessionsEl.value));
 addEventListener('resize', layout);
 
@@ -231,6 +309,10 @@ addEventListener('visibilitychange', () => {
 
 (async function boot() {
   const sessions = await loadSessions();
+  // A notification tap lands on /?session=<id>; honour it over the default pick.
+  const wanted = new URL(location.href).searchParams.get('session');
+  if (wanted && sessions?.some((s) => s.id === wanted)) sessionsEl.value = wanted;
+  if (Notification?.permission === 'granted') $('notify').classList.add('on');
   if (sessions?.length) connect(sessionsEl.value);
   // The daemon does not push session-list changes; a slow poll keeps the picker honest.
   setInterval(() => loadSessions().catch(() => {}), 5000);

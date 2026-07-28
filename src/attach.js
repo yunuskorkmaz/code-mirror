@@ -23,7 +23,7 @@ const keyName = (code) => (code === 0x1c ? 'Ctrl-\\' : `Ctrl-${String.fromCharCo
  * keystroke is forwarded, so this terminal is a peer of the browser view and of
  * whichever terminal started the session — not a read-only tail.
  */
-function attach({ id, detachKey } = {}) {
+function attach({ id, detachKey, readOnly = false } = {}) {
   const { host, port } = config.endpoint();
   const detach = parseDetachKey(detachKey);
   const stdin = process.stdin;
@@ -34,6 +34,7 @@ function attach({ id, detachKey } = {}) {
   url.searchParams.set('cols', String(stdout.columns || 120));
   url.searchParams.set('rows', String(stdout.rows || 32));
   url.searchParams.set('label', `${os.userInfo().username}@terminal`);
+  if (readOnly) url.searchParams.set('role', 'viewer');
   const token = config.localToken();
   if (token) url.searchParams.set('token', token);
 
@@ -87,8 +88,10 @@ function attach({ id, detachKey } = {}) {
     let msg;
     try { msg = JSON.parse(data.toString('utf8')); } catch { return; }
     if (msg.t === 'exit') finish(`session exited (code ${msg.code})`, msg.code || 0);
+    else if (msg.t === 'refused') stdout.write(`\r\n\x1b[2minput refused — ${msg.reason}\x1b[0m\r\n`);
     else if (msg.t === 'hello') {
-      stdout.write(`\x1b[2mattached to ${msg.session.name} (${msg.session.id}) — ${keyName(detach)} to detach\x1b[0m\r\n`);
+      const mode = msg.role === 'viewer' ? ' — read-only' : '';
+      stdout.write(`\x1b[2mattached to ${msg.session.name} (${msg.session.id})${mode} — ${keyName(detach)} to detach\x1b[0m\r\n`);
     }
   });
 

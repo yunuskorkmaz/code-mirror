@@ -40,9 +40,21 @@ over the API rather than by eyeballing the web UI:
 ## Verify the browser view
 
 Only when the change touches `web/`. Open `node bin/code-mirror.js web`'s URL with the
-claude-in-chrome tools. Two things are worth confirming visually because they have no test coverage:
-the terminal is scaled to fit rather than reflowed, and the mobile key bar sends real escape
-sequences. Do not leave a `claude` session running in a tab.
+claude-in-chrome tools. Three things are worth confirming visually because they have no test coverage:
+the terminal is scaled to fit rather than reflowed, the mobile key bar sends real escape sequences, and
+the activity strip stays hidden for a session with no adapter. Do not leave a `claude` session running
+in a tab.
+
+**Never press "notify" on the user's behalf.** It requests a browser notification permission and
+subscribes their device to push — a permission change that is theirs to make. To check the push wiring,
+register the service worker directly instead, which needs no permission:
+
+```js
+const reg = await navigator.serviceWorker.register('/sw.js');
+await navigator.serviceWorker.ready;
+```
+
+The rest of the push path is covered by `test/control.test.js` and by `GET /api/push/key`.
 
 ## Cleanup
 
