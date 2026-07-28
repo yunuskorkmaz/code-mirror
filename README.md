@@ -27,6 +27,32 @@ node bin/code-mirror.js kill work
 `new` starts the broker automatically if it is not already running. Sessions keep running with nobody
 attached — closing the browser or losing your phone's connection changes nothing.
 
+## Knowing whether it needs you
+
+Every view carries an activity strip: what the agent is doing, which tool is running, and how long it
+has been at it. This is read from Claude Code's own transcript, not scraped off the screen.
+
+```powershell
+node bin/code-mirror.js events work
+```
+```
+state: working — Bash npm test
+
+13:48:09  prompt      fix the failing test
+13:48:12  tool-start  Read package.json
+13:48:13  tool-done   ok
+```
+
+One thing the transcript cannot show is a permission prompt, because nothing is written until you answer
+it. Installing two hooks closes that gap and turns "waiting for you" from a guess into an observation:
+
+```powershell
+node bin/code-mirror.js hooks     # prints the config; you decide whether to add it
+```
+
+Without the hooks everything still works — the strip just labels an inferred idle state as inferred
+rather than claiming it as fact.
+
 To have the broker come back after a reboot:
 
 ```powershell

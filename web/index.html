@@ -24,6 +24,19 @@
   #status.live { color: #6ee7a8; }
   #status.dead { color: #f08c8c; }
 
+  #activity { display: none; align-items: center; gap: 8px; padding: 6px 12px;
+    background: #10161c; border-bottom: 1px solid var(--line); flex: 0 0 auto; font-size: 12px; }
+  #activity.on { display: flex; }
+  #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: 0 0 auto; }
+  #activity.working #dot { background: #6ea8fe; animation: pulse 1.4s ease-in-out infinite; }
+  #activity.awaiting-input #dot { background: #ffcf6e; animation: pulse .7s ease-in-out infinite; }
+  #activity.idle #dot { background: #6ee7a8; }
+  @keyframes pulse { 50% { opacity: .25; } }
+  #what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #what b { font-weight: 600; }
+  #inferred { color: var(--dim); font-size: 11px; flex: 0 0 auto; }
+  #elapsed { color: var(--dim); font-variant-numeric: tabular-nums; flex: 0 0 auto; margin-left: auto; }
+
   #stage { flex: 1; position: relative; overflow: hidden;
     display: flex; align-items: center; justify-content: center; }
   #screen { transform-origin: center center; }
@@ -42,6 +55,13 @@
     <button id="refresh" title="resend the current screen">refresh</button>
     <div id="status">connecting…</div>
   </header>
+
+  <div id="activity">
+    <span id="dot"></span>
+    <span id="what"></span>
+    <span id="inferred"></span>
+    <span id="elapsed"></span>
+  </div>
 
   <div id="stage"><div id="screen"></div></div>
 

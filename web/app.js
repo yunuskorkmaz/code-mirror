@@ -61,6 +61,36 @@ function buildTerminal() {
 
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
+let state = null;
+
+const escapeHtml = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+/**
+ * The activity strip answers "should I look at this right now" without reading
+ * the terminal. It is deliberately explicit about provenance: a status derived
+ * from hooks is observed, one derived from silence is a guess, and the strip
+ * says which.
+ */
+function renderState() {
+  const strip = $('activity');
+  if (!state) { strip.className = ''; return; }
+  strip.className = `on ${state.status}`;
+
+  const label = state.status === 'awaiting-input' ? 'Waiting for you'
+    : state.status === 'working' ? (state.tool ? `Running <b>${escapeHtml(state.tool)}</b>` : 'Working')
+      : 'Idle';
+  const detail = state.message || state.detail;
+  $('what').innerHTML = detail ? `${label} — ${escapeHtml(detail)}` : label;
+  $('inferred').textContent = state.source === 'hook' ? '' : state.inferred ? '· inferred' : '';
+  renderElapsed();
+}
+
+function renderElapsed() {
+  if (!state?.since || state.status === 'idle') { $('elapsed').textContent = ''; return; }
+  const secs = Math.max(0, Math.round((Date.now() - state.since) / 1000));
+  $('elapsed').textContent = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
+}
+
 /**
  * A pinned session has a fixed geometry chosen on the host. Rather than reflow
  * it to the phone, render the true grid and fit it to the viewport — the remote
@@ -138,8 +168,13 @@ function connect(id, { fresh = true } = {}) {
     const msg = JSON.parse(ev.data);
     if (msg.t === 'hello') {
       session = msg.session;
+      state = msg.state || null;
       setStatus(`live · ${session.cols}×${session.rows}`, 'live');
+      renderState();
       layout();
+    } else if (msg.t === 'event') {
+      state = msg.state;
+      renderState();
     } else if (msg.t === 'resized') {
       session = { ...session, cols: msg.cols, rows: msg.rows };
       setStatus(`live · ${session.cols}×${session.rows}`, 'live');
@@ -199,4 +234,6 @@ addEventListener('visibilitychange', () => {
   if (sessions?.length) connect(sessionsEl.value);
   // The daemon does not push session-list changes; a slow poll keeps the picker honest.
   setInterval(() => loadSessions().catch(() => {}), 5000);
+  // Elapsed time advances on its own between events.
+  setInterval(renderElapsed, 1000);
 })();

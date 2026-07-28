@@ -23,6 +23,8 @@ node bin/code-mirror.js new -- cmd.exe          # mirror something other than cl
 node bin/code-mirror.js ls                      # sessions, client counts, sizes
 node bin/code-mirror.js attach work             # mirror into this terminal (Ctrl-\ detaches)
 node bin/code-mirror.js web                     # print the browser URL
+node bin/code-mirror.js events work             # derived activity and current state
+node bin/code-mirror.js hooks                   # print the hook config (never installs it)
 node bin/code-mirror.js kill work
 ```
 
@@ -34,6 +36,12 @@ node bin/code-mirror.js kill work
 Four layers, top to bottom: **clients** (browser `web/`, terminal `src/attach.js`) → **daemon**
 (`src/server.js`: HTTP + WebSocket, `Registry`) → **session** (`src/session.js`: ConPTY + authoritative
 screen model + client set) → **agent** (`claude.exe` under node-pty).
+
+Alongside the byte stream runs an **event layer**: `src/adapters/claude-code.js` tails the agent's JSONL
+transcript and maps entries to activity events, `src/events.js` keeps a per-session log and derives the
+"what is it doing right now" state, and both are pushed to clients as `event` control frames. Hooks
+(`POST /api/hook`) supply the one thing the transcript cannot express — that the agent is blocked waiting
+for a human.
 
 `Session` is the central object and is deliberately more than a process: it owns the PTY, the screen
 state, the size policy, and the client set. Clients attach to a `Session`, never to a process. A session
@@ -71,9 +79,22 @@ desktop's TUI.
 loopback and reached over SSH. An optional `--token` exists for binding beyond loopback. Do not add
 token gates, login screens, or auth prompts to the default path.
 
-**Semantic events must never be scraped from the ANSI stream.** When the event layer lands (Phase 2),
-it reads Claude Code's JSONL transcript (`~/.claude/projects/<project>/<session>.jsonl`) and hooks.
-Parsing the TUI's rendered output is brittle by construction.
+**Semantic events must never be scraped from the ANSI stream.** They come from Claude Code's JSONL
+transcript and from hooks. Parsing the TUI's rendered output is brittle by construction — the layout
+changes between releases, the transcript's shape does not.
+
+**A derived state must say how it was derived.** `EventLog.state()` returns `source: 'hook' | 'transcript'`
+and marks transcript-derived idleness with `inferred: true`, because without hooks "idle" is a guess from
+silence rather than an observation. The CLI and the web strip both surface that distinction. Do not
+collapse it into a bare status string — presenting a heuristic as a fact is exactly the failure mode the
+event layer exists to avoid. When the transcript never turns up, the feed emits `unavailable` and the
+session reports it, rather than reporting a confident `idle`.
+
+**Transcript discovery matches on birth time, not modification time.** A Claude Code session the user
+started themselves lives in the same project directory and is written to constantly, so by mtime it
+always looks freshest. `BIRTHTIME_TOLERANCE_MS` is deliberately small: a session records its start before
+spawning, so its own transcript is always created afterwards. A module-level `claimed` set stops two
+sessions in one directory from latching onto the same file.
 
 **Agent adapters belong to the event layer, not the terminal layer.** The PTY layer is already
 agent-agnostic — it is just `argv`. Adding an adapter abstraction below the event layer would be an
@@ -86,6 +107,11 @@ starve the Phase 2 event layer, since that reads the JSONL transcript. Real conf
 (`ANTHROPIC_*`, model overrides) is deliberately left alone.
 
 ## Windows specifics
+
+The transcript directory name replaces **every non-alphanumeric character** with a dash, not just path
+separators: `C:\Users\ada.lovelace\proj` becomes `C--Users-ada-lovelace-proj`. Getting this wrong points
+the feed at a directory that does not exist and fails silently as a permanently `idle` session.
+`CLAUDE_CONFIG_DIR` is honoured, which is also how the tests redirect it.
 
 The npm global `claude` shim on PATH is `claude.ps1`, which `CreateProcess` cannot execute. `resolveClaude()`
 in `bin/code-mirror.js` therefore probes for the package's real

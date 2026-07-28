@@ -20,6 +20,8 @@ const USAGE = `code-mirror — mirror a live Claude Code session to other device
   code-mirror web                                       print the browser URL
   code-mirror stop                                      stop the daemon and its sessions
   code-mirror autostart [--remove]                      start the daemon at Windows logon
+  code-mirror events <id|name>                          recent activity and current state
+  code-mirror hooks                                     print the Claude Code hook config to install
 
 new options
   --name <s>        friendly handle (default: s-<id>)
@@ -213,6 +215,39 @@ function cmdAutostart(flags) {
   process.stdout.write('remove it with: code-mirror autostart --remove\n');
 }
 
+async function cmdEvents(name) {
+  const { events, state } = await api('GET', `/api/sessions/${encodeURIComponent(name)}/events`);
+  const detail = [state.tool, state.detail].filter(Boolean).join(' ');
+  const qualifier = state.source === 'hook' ? '' : state.inferred ? ' (inferred from silence)' : '';
+  process.stdout.write(`state: ${state.status}${detail ? ` — ${detail}` : ''}${qualifier}\n`);
+  if (state.message) process.stdout.write(`       ${state.message}\n`);
+  process.stdout.write('\n');
+  for (const e of events.slice(-25)) {
+    const time = new Date(e.at).toTimeString().slice(0, 8);
+    const summary = e.kind === 'tool-start' ? `${e.tool} ${e.detail || ''}`.trim()
+      : e.kind === 'tool-done' ? (e.ok ? 'ok' : 'error')
+        : e.kind === 'tool-denied' ? `denied (${e.denial})`
+          : e.kind === 'hook' ? e.name
+            : (e.text || '').replace(/\s+/g, ' ').slice(0, 90);
+    process.stdout.write(`${time}  ${e.kind.padEnd(11)} ${summary}\n`);
+  }
+}
+
+/**
+ * Printed rather than installed: this edits the user's own Claude Code settings,
+ * which is their call to make. Without it everything still works — the status
+ * line just falls back to inferring idleness from silence.
+ */
+function cmdHooks() {
+  const { host, port } = config.endpoint();
+  const command = `curl -s -m 2 -X POST http://${host}:${port}/api/hook -H "content-type: application/json" --data-binary @-`;
+  const entry = [{ hooks: [{ type: 'command', command }] }];
+  process.stdout.write('Add to ~/.claude/settings.json so code-mirror can tell when the agent is waiting on you:\n\n');
+  process.stdout.write(`${JSON.stringify({ hooks: { Notification: entry, Stop: entry } }, null, 2)}\n\n`);
+  process.stdout.write('Notification fires when Claude needs an answer; Stop fires when a turn finishes.\n');
+  process.stdout.write('The hook payload is forwarded verbatim and matched to a session by its cwd.\n');
+}
+
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
   const { flags, positionals, passthrough } = parseArgs(rest);
@@ -235,6 +270,11 @@ async function main() {
       process.stdout.write(`killed ${positionals[0]}\n`);
       return;
     }
+    case 'events': {
+      if (!positionals[0]) die('events needs a session id or name');
+      return cmdEvents(positionals[0]);
+    }
+    case 'hooks': return cmdHooks();
     case 'web': process.stdout.write(`${webUrl()}\n`); return;
     case 'autostart': return cmdAutostart(flags);
     case 'stop': {

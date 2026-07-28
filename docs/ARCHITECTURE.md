@@ -151,13 +151,23 @@ hayata geçer.
 
 ## Yol Haritası
 
-**Faz 1 — Ayna (mevcut kapsam)**
+**Faz 1 — Ayna (tamamlandı)**
 Session yönetimi, ConPTY sahipliği, çok istemcili çift yönlü ayna, ekran snapshot'ı,
 tarayıcı + terminal istemcileri, logon autostart.
 
-**Faz 2 — Olaylar**
+**Faz 2 — Olaylar (tamamlandı)**
 JSONL transcript takibi ve Claude Code hooks üzerinden yapılandırılmış olay akışı.
-Ajan başına Adapter. "Onay bekleniyor" durumunun UI'da ayrı gösterimi.
+Ajan başına Adapter (`src/adapters/`). "Onay bekleniyor" durumu arayüzde ayrı gösteriliyor.
+
+Bu fazda öğrenilen iki şey mimariye geri işlendi:
+
+- **Türetilen durum, nasıl türetildiğini söylemek zorundadır.** Hook varsa durum *gözlemdir*;
+  yoksa `idle` yalnızca sessizlikten yapılan bir *tahmindir*. `state.source` ve `inferred`
+  alanları bunu taşır, arayüz de bunu gösterir. Sezgiyi olgu gibi sunmamak, olay katmanının
+  var oluş sebebidir.
+- **Transcript keşfi oluşturulma zamanına bakar.** Kullanıcının kendi başlattığı bir Claude Code
+  oturumu aynı proje dizininde yaşar ve sürekli yazıldığı için `mtime`'a göre hep "en taze"
+  görünür. Ayrım oluşturulma zamanıyla yapılır; ayrıca aynı dosyaya iki feed kilitlenemez.
 
 **Faz 3 — Bildirim ve çoklu oturum**
 Push bildirimleri, session listesi/geçiş UI'ı, salt-okunur istemciler, yazma kilidi.

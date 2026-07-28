@@ -44,6 +44,18 @@ class Registry {
     return [...this.sessions.values()].map((s) => s.toJSON());
   }
 
+  /** Hooks identify themselves by working directory, which is all they know about us. */
+  findByCwd(cwd) {
+    if (!cwd) return null;
+    const wanted = path.resolve(cwd).toLowerCase();
+    let newest = null;
+    for (const session of this.sessions.values()) {
+      if (session.exited || path.resolve(session.cwd).toLowerCase() !== wanted) continue;
+      if (!newest || session.createdAt > newest.createdAt) newest = session;
+    }
+    return newest;
+  }
+
   remove(key) {
     const session = this.find(key);
     if (!session) return false;
@@ -144,6 +156,25 @@ function startServer({ host = config.DEFAULT_HOST, port = config.DEFAULT_PORT, d
       }
     }
 
+    // Claude Code hooks are shell commands, so they arrive as a plain POST of
+    // the hook payload. They report what the transcript cannot see: that the
+    // agent is blocked waiting for a human.
+    if (url.pathname === '/api/hook' && req.method === 'POST') {
+      let body;
+      try { body = await readBody(req); } catch { return sendJson(res, 400, { error: 'bad body' }); }
+      const session = registry.find(body.mirror_session || '') || registry.findByCwd(body.cwd);
+      if (!session) return sendJson(res, 404, { error: 'no session for that cwd' });
+      session.applyHook({ name: body.hook_event_name, message: body.message });
+      return sendJson(res, 200, { ok: true, session: session.id });
+    }
+
+    const eventsMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/events$/);
+    if (eventsMatch && req.method === 'GET') {
+      const session = registry.find(decodeURIComponent(eventsMatch[1]));
+      if (!session) return sendJson(res, 404, { error: 'no such session' });
+      return sendJson(res, 200, { events: session.events.recent(), state: session.events.state() });
+    }
+
     const idMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)$/);
     if (idMatch && req.method === 'DELETE') {
       const ok = registry.remove(decodeURIComponent(idMatch[1]));
@@ -201,7 +232,13 @@ function startServer({ host = config.DEFAULT_HOST, port = config.DEFAULT_PORT, d
     ws.on('close', drop);
     ws.on('error', drop);
 
-    client.control({ t: 'hello', session: session.toJSON(), clientId: client.id });
+    client.control({
+      t: 'hello',
+      session: session.toJSON(),
+      clientId: client.id,
+      events: session.events.recent(30),
+      state: session.events.state(),
+    });
 
     // Attaching and requesting the snapshot in one synchronous step is what
     // makes the handover seamless: nothing can slip between the screen state

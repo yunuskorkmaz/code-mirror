@@ -4,6 +4,14 @@ const { randomBytes } = require('crypto');
 const pty = require('node-pty');
 
 const { Screen } = require('./screen');
+const { EventLog } = require('./events');
+
+/**
+ * Agent adapters live at the event layer, not the terminal layer: the PTY is
+ * just `argv` and already agent-agnostic. What differs between agents is how
+ * their activity can be observed.
+ */
+const ADAPTERS = [require('./adapters/claude-code')];
 
 /** Lower bound so a phone attaching can never squeeze the PTY into uselessness. */
 const MIN_COLS = 40;
@@ -79,8 +87,27 @@ class Session {
 
     this.pty.onExit(({ exitCode, signal }) => {
       this.exited = { exitCode, signal, at: Date.now() };
+      this.feed?.stop();
       for (const client of this.clients) client.exit(exitCode, signal);
     });
+
+    this.events = new EventLog();
+    this.adapter = ADAPTERS.find((a) => a.matches(command)) || null;
+    this.feed = this.adapter?.createFeed({ cwd, startedAt: this.createdAt }) || null;
+    this.feedUnavailable = null;
+    this.feed?.on('event', (event) => this.#publish(this.events.push(event)));
+    this.feed?.on('unavailable', (reason) => { this.feedUnavailable = reason; });
+  }
+
+  #publish(event) {
+    if (!event) return;
+    const state = this.events.state();
+    for (const client of this.clients) client.control({ t: 'event', event, state });
+  }
+
+  /** Hooks report what the transcript cannot: that the agent is waiting on a human. */
+  applyHook(hook) {
+    this.#publish(this.events.applyHook(hook));
   }
 
   /** ANSI that reconstructs the current screen exactly, for a client that just joined. */
@@ -162,6 +189,7 @@ class Session {
   kill() {
     if (this.killed) return;
     this.killed = true;
+    this.feed?.stop();
     try { this.pty.kill(); } catch { /* already gone */ }
     this.screen.dispose();
   }
@@ -178,6 +206,8 @@ class Session {
       clients: this.clients.size,
       createdAt: this.createdAt,
       exited: this.exited,
+      adapter: this.adapter?.id || null,
+      state: { ...this.events.state(), unavailable: this.feedUnavailable },
     };
   }
 }
