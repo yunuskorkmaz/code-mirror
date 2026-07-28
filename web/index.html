@@ -3,54 +3,89 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
 <title>code-mirror</title>
 <link rel="stylesheet" href="/vendor/xterm.css">
 <style>
-  :root { color-scheme: dark; --bg: #0b0d10; --panel: #14181d; --line: #232a32; --fg: #d7dde4; --dim: #7c8794; }
+  :root { color-scheme: dark; --bg: #0b0d10; --panel: #14181d; --line: #232a32; --fg: #d7dde4;
+    --dim: #7c8794; --accent: #6ea8fe; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
-    font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; overscroll-behavior: none; }
-  body { display: flex; flex-direction: column; }
+  html { height: 100%; }
+  /* The layout is driven by visualViewport, not by document flow, so the page
+     itself must never scroll or the on-screen keyboard will push it around. */
+  body { margin: 0; position: fixed; inset: 0; display: flex; flex-direction: column;
+    background: var(--bg); color: var(--fg); overflow: hidden; touch-action: manipulation;
+    font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
 
-  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+  header { display: flex; align-items: center; gap: 8px; padding: 7px 10px;
     background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
-  .brand { font-weight: 600; letter-spacing: .2px; white-space: nowrap; }
+  .brand { font-weight: 600; white-space: nowrap; }
   .brand em { color: var(--dim); font-weight: 400; font-style: normal; }
   .spacer { flex: 1; }
   select, button { font: inherit; color: var(--fg); background: #1b2129; border: 1px solid var(--line);
-    border-radius: 6px; padding: 5px 10px; cursor: pointer; max-width: 40vw; }
-  button:active { background: #232b35; }
-  #status { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+  select { min-width: 0; flex: 0 1 auto; }
+  button:active { background: #2a323d; }
+  button.on { border-color: var(--accent); color: #9cc4ff; background: #1a2432; }
+  #status { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
   #status.live { color: #6ee7a8; }
   #status.dead { color: #f08c8c; }
-  button.on { border-color: #6ea8fe; color: #9cc4ff; }
-  #toast { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
-    background: #2a2027; border: 1px solid #6b3f4a; color: #ffc9c9; padding: 7px 14px;
-    border-radius: 6px; font-size: 12px; opacity: 0; pointer-events: none;
-    transition: opacity .18s; z-index: 5; }
-  #toast.on { opacity: 1; }
 
-  #activity { display: none; align-items: center; gap: 8px; padding: 6px 12px;
+  #activity { display: none; align-items: center; gap: 8px; padding: 5px 10px;
     background: #10161c; border-bottom: 1px solid var(--line); flex: 0 0 auto; font-size: 12px; }
   #activity.on { display: flex; }
   #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: 0 0 auto; }
-  #activity.working #dot { background: #6ea8fe; animation: pulse 1.4s ease-in-out infinite; }
+  #activity.working #dot { background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
   #activity.awaiting-input #dot { background: #ffcf6e; animation: pulse .7s ease-in-out infinite; }
   #activity.idle #dot { background: #6ee7a8; }
   @keyframes pulse { 50% { opacity: .25; } }
   #what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #what b { font-weight: 600; }
   #inferred { color: var(--dim); font-size: 11px; flex: 0 0 auto; }
-  #elapsed { color: var(--dim); font-variant-numeric: tabular-nums; flex: 0 0 auto; margin-left: auto; }
+  #elapsed { color: var(--dim); flex: 0 0 auto; margin-left: auto; font-variant-numeric: tabular-nums; }
 
-  #stage { flex: 1; position: relative; overflow: hidden;
+  #stage { flex: 1 1 auto; position: relative; overflow: hidden; min-height: 0;
     display: flex; align-items: center; justify-content: center; }
+  /* In read mode the grid is larger than the stage and is panned instead of
+     shrunk, so text stays legible with the keyboard up. */
+  body.read #stage { display: block; }
   #screen { transform-origin: center center; }
+  body.read #screen { position: absolute; top: 0; left: 0; transform-origin: top left; }
 
-  #keys { display: none; gap: 6px; padding: 8px; background: var(--panel);
-    border-top: 1px solid var(--line); overflow-x: auto; flex: 0 0 auto; }
-  #keys button { flex: 0 0 auto; min-width: 44px; padding: 10px 12px; }
-  body.touch #keys { display: flex; }
+  #keys { display: none; flex-direction: column; gap: 5px; padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    background: var(--panel); border-top: 1px solid var(--line); flex: 0 0 auto; }
+  body.touch #keys, body.keys #keys { display: flex; }
+  .krow { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; }
+  .krow::-webkit-scrollbar { display: none; }
+  .krow button { flex: 0 0 auto; min-width: 42px; height: 40px; padding: 0 10px;
+    font-size: 13px; display: inline-flex; align-items: center; justify-content: center; }
+  .krow button.mod.armed { border-color: #ffcf6e; color: #ffcf6e; background: #241f14; }
+  .krow button.mod.locked { border-color: #ffcf6e; color: #10161c; background: #ffcf6e; }
+
+  #history { position: absolute; inset: 0; background: rgba(11,13,16,.97); overflow-y: auto;
+    padding: 10px 12px; display: none; z-index: 4; }
+  #history.on { display: block; }
+  #history h3 { margin: 0 0 8px; font-size: 12px; color: var(--dim); font-weight: 600;
+    text-transform: uppercase; letter-spacing: .06em; }
+  .ev { display: grid; grid-template-columns: 62px 92px 1fr; gap: 8px; padding: 5px 0;
+    border-bottom: 1px solid #1a2027; font-size: 12px; align-items: baseline; }
+  .ev time { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .ev .k { color: var(--accent); }
+  .ev .k.denied { color: #f08c8c; }
+  .ev .k.prompt { color: #ffcf6e; }
+  .ev .d { color: var(--fg); overflow-wrap: anywhere; }
+  #history .empty { color: var(--dim); }
+
+  #toast { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    background: #2a2027; border: 1px solid #6b3f4a; color: #ffc9c9; padding: 7px 14px;
+    border-radius: 6px; font-size: 12px; opacity: 0; pointer-events: none;
+    transition: opacity .18s; z-index: 6; white-space: nowrap; }
+  #toast.on { opacity: 1; }
+
+  @media (max-width: 620px) {
+    .brand { display: none; }
+    header { gap: 6px; padding: 6px 8px; }
+    #status { font-size: 11px; }
+  }
 </style>
 </head>
 <body>
@@ -58,9 +93,9 @@
     <div class="brand">code-mirror <em id="peer"></em></div>
     <div class="spacer"></div>
     <select id="sessions" title="session"></select>
-    <button id="notify" title="notify this device when a session needs you">notify</button>
+    <button id="hist" title="activity history">log</button>
+    <button id="notify" title="notify this device when a session needs you">bell</button>
     <button id="lock" title="take exclusive input">lock</button>
-    <button id="refresh" title="resend the current screen">refresh</button>
     <div id="status">connecting…</div>
   </header>
 
@@ -71,22 +106,47 @@
     <span id="elapsed"></span>
   </div>
 
-  <div id="stage"><div id="screen"></div><div id="toast"></div></div>
+  <div id="stage">
+    <div id="screen"></div>
+    <div id="history"><h3>Activity</h3><div id="events"></div></div>
+    <div id="toast"></div>
+  </div>
 
   <div id="keys">
-    <button data-seq="\x1b">Esc</button>
-    <button data-seq="\t">Tab</button>
-    <button data-seq="\r">Enter</button>
-    <button data-seq="\x1b[A">↑</button>
-    <button data-seq="\x1b[B">↓</button>
-    <button data-seq="\x1b[D">←</button>
-    <button data-seq="\x1b[C">→</button>
-    <button data-seq="\x03">^C</button>
-    <button data-seq="\x1b\r">⇧⏎</button>
+    <div class="krow" id="krow1">
+      <button data-special="escape">esc</button>
+      <button class="mod" data-mod="ctrl">ctrl</button>
+      <button class="mod" data-mod="alt">alt</button>
+      <button class="mod" data-mod="shift">shift</button>
+      <button data-special="tab">tab</button>
+      <button data-special="left">←</button>
+      <button data-special="down">↓</button>
+      <button data-special="up">↑</button>
+      <button data-special="right">→</button>
+      <button data-special="enter">⏎</button>
+    </div>
+    <div class="krow" id="krow2">
+      <button data-special="newline" title="newline without submitting">nl</button>
+      <button data-special="home">home</button>
+      <button data-special="end">end</button>
+      <button data-special="pageup">pgup</button>
+      <button data-special="pagedown">pgdn</button>
+      <button data-special="backspace">⌫</button>
+      <button data-special="delete">del</button>
+      <button data-text="|">|</button>
+      <button data-text="/">/</button>
+      <button data-text="-">-</button>
+      <button data-text="~">~</button>
+      <button data-special="f2">f2</button>
+      <button id="mode" title="fit the whole screen or keep text readable">read</button>
+      <button id="tapmove" title="tap the screen to move the cursor">tap</button>
+      <button id="refresh" title="resend the current screen">redraw</button>
+    </div>
   </div>
 
   <script src="/vendor/xterm.js"></script>
   <script src="/vendor/addon-fit.js"></script>
+  <script src="/keys.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

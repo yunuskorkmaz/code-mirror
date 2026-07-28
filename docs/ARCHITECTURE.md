@@ -186,6 +186,27 @@ Kararlar:
   şey tarayıcının kendi push servisinin ilettiği şifreli yüktür. Karşılığında güvenli bağlam
   gerekir — SSH tüneli üzerinden localhost bunu sağlar, çıplak LAN IP'si sağlamaz.
 
-**Faz 4 — Kayıt ve zengin UI**
-Zaman damgalı kayıt ve replay, dosya değişikliklerinin canlı gösterimi, tool kullanım geçmişi,
+**Faz 4 — Mobil birinci sınıf istemci + zengin UI (kısmen tamamlandı)**
+
+Tamamlandı: tool kullanım geçmişi paneli, mobil tuş katmanı (yapışkan modifier'lar ve
+kombinasyonlar), klavyeden kaçınan yerleşim, dokunarak imleç taşıma.
+
+Kararlar:
+
+- **Tuş kodlaması ayrı bir modülde** (`web/keys.js`). `Ctrl+←` = `\x1b[1;5D`; bu, `\x1b[D`'nin
+  önüne bir şey eklenmiş hali *değildir*, başka bir dizidir. Tarayıcıdan ayrıldığı için Node'da
+  gerçekten test edilebiliyor.
+- **Yerleşim `visualViewport` ile sürülür.** Yazılım klavyesi pencereyi küçültmez, görsel
+  viewport'u küçültür. Normal akışa güvenmek, terminali ve tuş çubuğunu klavyenin altında bırakır.
+- **İki görüntü modu.** `fit` tüm ızgarayı sığdırır; `read` okunur fontu korur ve panlar. Telefon
+  viewport'undan klavyeyi çıkarınca sığdırma metni okunmaz hale getirdiği için klavye açılınca
+  otomatik `read`'e geçilir.
+- **Dokunma, xterm'in mouse işlemesini bastırmak zorundadır.** Ajan TUI'leri mouse reporting'i
+  açar (Claude Code `activeProtocol: "ANY"` bildiriyor), dolayısıyla dokunma uygulamanın hiçbir şey
+  yapmadığı bir mouse olayı olarak yutulur ve imleç kıpırdamaz. Mouse moduna *bakarak* karar vermek
+  bu özelliği sessizce ölü bırakırdı.
+- **İmleçten uzak dokunmalar reddedilir.** Geçmişi olan bir prompt'ta arka arkaya yukarı ok, imleç
+  hareketi değil; önceki komutu geri çağırıp taslağı siler.
+
+Kalan: zaman damgalı kayıt ve replay, dosya değişikliklerinin canlı gösterimi,
 MCP entegrasyonlarının görselleştirilmesi.

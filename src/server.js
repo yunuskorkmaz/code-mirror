@@ -138,6 +138,7 @@ function startServer({ host = config.DEFAULT_HOST, port = config.DEFAULT_PORT, d
 
     if (url.pathname === '/' || url.pathname === '/index.html') return serveStatic(res, path.join(WEB_DIR, 'index.html'));
     if (url.pathname === '/app.js') return serveStatic(res, path.join(WEB_DIR, 'app.js'));
+    if (url.pathname === '/keys.js') return serveStatic(res, path.join(WEB_DIR, 'keys.js'));
     // The service worker must be served from the root to control the whole scope.
     if (url.pathname === '/sw.js') return serveStatic(res, path.join(WEB_DIR, 'sw.js'));
     if (VENDOR[url.pathname]) return serveStatic(res, VENDOR[url.pathname]);

@@ -155,9 +155,30 @@ working directory, not just this one.
 The web UI is dependency-free beyond xterm, which is served straight out of `node_modules` via the
 `VENDOR` map in `src/server.js` rather than copied into `web/`.
 
-`layout()` in `web/app.js` fits a pinned session by adjusting the **font size**, not by CSS-scaling the
-grid; scaling up a canvas-rendered terminal blurs it, and the viewport is usually larger than the session
-on desktop. A CSS `scale()` only absorbs the remainder once the font has bottomed out on a narrow phone.
+`web/keys.js` is deliberately a separate UMD file so the key encoding can be unit-tested in Node rather
+than eyeballed in a browser. It is where modifier chords are built: `Ctrl+Left` is `\x1b[1;5D`, a
+different sequence from `\x1b[D`, not an escape-prefixed version of it. Multi-character input is passed
+through untouched — a chunk longer than one character is a paste or an IME commit, and control-ing its
+first byte would corrupt it.
+
+The web UI has two view modes. `fit` scales the whole grid into the viewport by adjusting the **font
+size**, not by CSS-scaling — scaling up a canvas-rendered terminal blurs it, and the viewport is usually
+larger than the session on desktop. `read` keeps a legible font and pans the grid instead, following the
+cursor. The mode switches automatically when the on-screen keyboard appears, because fitting a phone
+viewport minus a keyboard shrinks the text to nothing; a manual toggle pins the choice.
+
+**Layout is driven by `visualViewport`, not by document flow.** The on-screen keyboard does not resize
+the window, it shrinks the visual viewport, so the body is `position: fixed` and its height comes from
+`visualViewport.height` with a `translateY` for `offsetTop`. Reverting to normal flow puts the terminal
+and the key bar underneath the keyboard.
+
+**Tap-to-move must suppress xterm's own mouse handling, not defer to it.** Agent TUIs turn mouse
+reporting on (Claude Code reports `activeProtocol: "ANY"`), so a tap is swallowed as a mouse event the
+application does not act on and the cursor never moves. `suppressNativeMouse()` stops the event in the
+capture phase and calls `term.focus()` by hand, because xterm focuses its textarea from the same handler
+and without it a tap would never raise the soft keyboard. `cursorPath()` refuses taps more than five rows
+from the cursor: a run of up-arrows in a prompt with history recalls the previous command and discards
+the draft.
 
 The activity strip is hidden entirely when a session has no adapter. A plain shell has nothing being
 observed, so reporting an inferred state for it would be inventing information.

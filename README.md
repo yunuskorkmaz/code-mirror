@@ -66,6 +66,29 @@ node bin/code-mirror.js notify --test    # confirm a device is actually subscrib
 
 You are only notified when a session starts waiting on you, not for every step it takes.
 
+## On a phone
+
+The web UI is built for a phone to be the primary client, not a fallback.
+
+**Keys a phone keyboard does not have.** Two on-screen rows cover Esc, Tab, arrows, Home/End, PgUp/PgDn,
+Delete and the symbols that are buried three taps deep on a mobile keyboard. `Ctrl`, `Alt` and `Shift`
+are sticky: tap once to arm for the next key, tap again to lock until you tap it off. They combine with
+everything, including the soft keyboard — arm `Ctrl` and type `c` and the session receives `^C`. Chords
+are encoded properly, so `Ctrl+←` sends the word-left sequence rather than an escape-prefixed arrow.
+
+**The keyboard does not cover what you are typing.** The layout tracks the visual viewport, so the
+terminal and key bar sit above the keyboard rather than under it. With the keyboard up the view switches
+from fitting the whole screen to keeping the text legible and following the cursor; drag to pan, and use
+the `read`/`fit` button to override.
+
+**Tap to move the cursor.** Tapping in the terminal walks the cursor there with arrow keys, which is how
+you edit a prompt without a mouse. Taps more than a few rows from the cursor are ignored on purpose — in
+a prompt with history a long run of up-arrows would recall the previous command and throw your draft
+away. Press `tap:cursor` to switch back to sending real mouse clicks to the program.
+
+**Activity log.** `log` opens a list of what the agent has been doing — prompts, tools, results — so you
+can catch up without reading the whole terminal on a small screen.
+
 ## Sharing a session
 
 ```powershell
