@@ -54,8 +54,13 @@
      shell keeps its history in xterm's scrollback and its grid fits, while an
      agent repaints its frame and keeps its history in a grid taller than the
      screen. So the nested scrollers never compete for the same gesture. */
-  body.read #stage { display: block; overflow: auto; touch-action: pan-x pan-y;
-    -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  /* The grid is rendered at the height of the stage, so the stage itself never
+     scrolls vertically — xterm's own viewport does, and that is where the
+     overflowed history lives. Horizontal panning stays with the stage. */
+  /* pan-x only: horizontal panning stays native, and the vertical gesture is
+     left to us so it can drive the terminal's scrollback directly. */
+  body.read #stage { display: block; overflow-x: auto; overflow-y: hidden;
+    touch-action: pan-x; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   #screen { transform-origin: center center; }
   body.read #screen { transform: none !important; width: max-content; }
 

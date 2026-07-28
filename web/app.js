@@ -192,16 +192,32 @@ function layout() {
   screenEl.style.width = 'max-content';
   screenEl.style.height = 'max-content';
   screenEl.style.transform = 'none';
-  term.resize(session.cols, session.rows);
 
   if (mode === 'read') {
-    // Legibility wins over seeing everything; the stage scrolls instead.
     term.options.fontSize = touch ? 14 : 15;
+    term.resize(session.cols, term.rows);
+
+    /**
+     * Render fewer rows than the session has, on purpose.
+     *
+     * This is the whole trick behind `code-mirror attach` scrolling back
+     * indefinitely: the desktop window is shorter than the frame the agent
+     * draws, so every frame overflows and the surplus lands in that terminal's
+     * own scrollback. Matching the PTY exactly — which looks like the obviously
+     * correct thing to do — is precisely what leaves nothing to scroll.
+     *
+     * Columns still have to match, or wrapping lands in the wrong place.
+     */
+    const cellH = screenEl.offsetHeight / (term.rows || 1);
+    const visibleRows = Math.max(6, Math.floor((stageEl.clientHeight - 4) / cellH));
+    if (visibleRows !== term.rows) term.resize(session.cols, visibleRows);
+
     scrollToCursor();
     maybeSuggestResize();
     return;
   }
 
+  term.resize(session.cols, session.rows);
   maybeSuggestResize();
 
   const availW = stageEl.clientWidth - 8;
@@ -390,15 +406,41 @@ function cellAt(clientX, clientY) {
 let pointer = null;
 
 stageEl.addEventListener('pointerdown', (ev) => {
-  pointer = { x: ev.clientX, y: ev.clientY, at: Date.now(), moved: false };
+  pointer = { x: ev.clientX, y: ev.clientY, lastY: ev.clientY, at: Date.now(), moved: false, scrollAccum: 0 };
 });
 
-// Movement is only tracked to tell a tap from a drag. Panning itself is left to
-// the browser's own scrolling, which behaves far better than anything hand-rolled.
+/**
+ * Vertical dragging scrolls the terminal's scrollback directly.
+ *
+ * xterm keeps the history correctly — `scrollLines` reaches it — but its
+ * viewport element does not always size its scroll area to match, so the
+ * browser sees nothing to scroll and a swipe does nothing. Driving the terminal
+ * ourselves sidesteps that entirely; horizontal panning is still the browser's.
+ */
 stageEl.addEventListener('pointermove', (ev) => {
   if (!pointer) return;
   if (Math.abs(ev.clientX - pointer.x) > 8 || Math.abs(ev.clientY - pointer.y) > 8) pointer.moved = true;
+  if (!term || mode !== 'read') return;
+
+  const dy = ev.clientY - pointer.lastY;
+  pointer.lastY = ev.clientY;
+  pointer.scrollAccum += dy;
+
+  const { h } = cellSize();
+  if (!h) return;
+  const lines = Math.trunc(pointer.scrollAccum / h);
+  if (!lines) return;
+  pointer.scrollAccum -= lines * h;
+  // Dragging down reveals earlier output, as it does on any touch surface.
+  term.scrollLines(-lines);
 });
+
+// A wheel is the same gesture with a mouse.
+stageEl.addEventListener('wheel', (ev) => {
+  if (!term || mode !== 'read') return;
+  ev.preventDefault();
+  term.scrollLines(Math.sign(ev.deltaY) * 3);
+}, { passive: false });
 
 stageEl.addEventListener('pointerup', (ev) => {
   const p = pointer;

@@ -78,12 +78,21 @@ reflows their terminal too. When the connecting client is the only one, it takes
 a phone gets a phone-shaped terminal, a desktop a desktop-shaped one, and neither is left staring at
 the other's geometry. `--follow` still opts into tmux's shrink-to-smallest for multi-client sessions.
 
-**Terminal scrollback exists only when the client is shorter than the frame the agent draws.** Measured
-by replaying one captured stream into two terminals: 42×136 gave `baseY` 0, the same bytes in 42×12 gave
-2000. This is why `code-mirror attach` scrolls back indefinitely — the desktop window is shorter than
-the session, so every frame overflows into the terminal's own scrollback — while the browser, whose
-xterm must match the PTY exactly for cursor addressing to land right, accumulates none. The browser's
-history therefore comes from grid height (`HISTORY_FACTOR`), not scrollback.
+**Scrollback exists only when the client renders fewer rows than the frame the agent draws — so the web
+client renders fewer on purpose.** Measured by replaying one captured stream into two terminals: 42×136
+accumulated `baseY` 0, the same bytes in 42×12 accumulated 2000. That asymmetry is the entire reason
+`code-mirror attach` scrolls back indefinitely: the desktop window is shorter than the session, so every
+repaint overflows into that terminal's scrollback. Claude Code never scrolls content off by itself —
+twelve conversation turns in an 80×24 session still left `historyLines` at 0.
+
+So `layout()` sizes the browser's xterm to the *visible* rows while the session stays taller
+(`HISTORY_FACTOR`). Matching the PTY exactly looks obviously correct and is precisely what leaves
+nothing to scroll. Columns must still match, or wrapping lands in the wrong place.
+
+**Vertical dragging drives `term.scrollLines()` directly rather than scrolling an element.** xterm holds
+the history correctly but does not reliably size its viewport's scroll area to match, so the browser
+sees nothing scrollable and a swipe does nothing. The stage keeps `touch-action: pan-x` so horizontal
+panning stays native while the vertical gesture reaches us.
 
 **There is no authentication by default.** This is a decision, not an oversight: the daemon is on
 loopback and reached over SSH. An optional `--token` exists for binding beyond loopback. Do not add
