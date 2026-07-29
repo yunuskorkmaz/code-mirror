@@ -84,13 +84,37 @@ Aşağıdakiler "sonra düşünürüz" denemeyecek kararlardır; her biri için 
 
 İki istemci farklı boyutta bağlıysa PTY kaç sütun olacak?
 
-**Karar: varsayılan `pinned`.** Session oluşturulurken belirlenen boyutta kalır (varsayılan
-120x32). Küçük ekranlı istemci TUI'yi yeniden akıtmaz; tarayıcı gerçek boyutta render edip
-CSS `scale()` ile küçültür — uzaktaki görüntü farklı sarılmış bir kopya değil, sadık bir ayna olur.
+**Karar: varsayılan `latest` — tmux'un `window-size latest` davranışı.** Session, o an
+*kullanılan* istemcinin şeklini alır. Bağlanmak, yazmak ve pencere boyutunu bildirmek
+"kullanıyorum" demektir; en son bunu yapan istemci session'ın şeklini belirler. Telefonu
+elinize aldığınızda session telefon şeklinde olur, masaüstünde bir tuşa bastığınızda geri gelir.
 
-`--follow` ile tmux davranışı (en küçük istemciye uy) opt-in olarak açılabilir.
+Üç politika var ve hepsi `Session` içinde yaşar:
 
-tmux'un varsayılanını almak burada yanlış olurdu: telefon bağlanınca masaüstündeki TUI dağılırdı.
+| politika | davranış |
+| --- | --- |
+| `latest` (varsayılan) | son kullanılan istemcinin şekli |
+| `smallest` | tmux'un varsayılanı: bağlı her istemcinin sığacağı en küçük boyut (eski `--follow`) |
+| `pinned` | oluşturulurken verilen boyut, kim bağlanırsa bağlansın |
+
+Daha önceki varsayılan `pinned` idi ve tek istemci kaldığında istemci kendi şeklini
+*kendisi* talep ederdi. Bu, boyut mantığının yarısını `attach.js`'e yarısını `web/app.js`'e
+koyuyordu; iki istemci aynı anda bunu yapınca PTY'yi sırayla yeniden şekillendirip
+duruyorlardı. Şimdi istemci yalnızca **kendi geometrisini bildirir** (`resize` frame'i),
+kararı session verir.
+
+Bunun iki sonucu, ikisi de kasıtlı:
+
+- İstemci `resize`'ı yalnızca *pencere değiştiğinde* gönderir; session'ın şekli değiştiğinde
+  değil. Aksi halde her `resized` frame'i istemciyi kendi şeklini geri istemeye kışkırtır ve
+  iki istemci sonsuza dek çekişir. `web/app.js` içinde `reportGrid()` bu yüzden `layout()`'tan
+  değil, `applyViewport()`/`setMode()`'dan çağrılır.
+- Salt-okunur istemci hiçbir politikada şekil belirlemez, `refusalFor()`'un açık resize için
+  uyguladığı kuralın örtük hali. Geometri bildirmeyen istemci (`attach --keep-size`) de öyle.
+
+Elle boyut vermek (`code-mirror resize`, web'deki "size" düğmesi, `setsize` frame'i) session'ı
+`pinned`'e geçirir — tmux'ta `resize-window`'un `window-size`'a yaptığının aynısı. Bir boyutu
+sabitlemek ile "kim yazıyorsa onu takip et" birbiriyle çelişen iki talimattır.
 
 ### Geç bağlanan istemcinin ekranı
 

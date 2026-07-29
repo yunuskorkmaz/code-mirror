@@ -1,0 +1,13 @@
+<!-- One file, scalable, no build step and no binary in the repo — the same
+     reasoning that keeps the rest of the UI dependency-free. The glyph is padded
+     well inside the square so a maskable launcher icon can crop to a circle
+     without eating it. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192">
+  <rect width="192" height="192" rx="42" fill="#12181f"/>
+  <rect x="30" y="42" width="132" height="108" rx="10" fill="#0b0d10" stroke="#232a32" stroke-width="3"/>
+  <!-- A prompt, and its reflection: the session and the mirror of it. -->
+  <path d="M52 74l20 16-20 16" fill="none" stroke="#6ea8fe" stroke-width="9"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M88 106h44" stroke="#6ee7a8" stroke-width="9" stroke-linecap="round"/>
+  <path d="M52 122h28" stroke="#3b4653" stroke-width="9" stroke-linecap="round"/>
+</svg>

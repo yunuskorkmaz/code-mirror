@@ -4,11 +4,44 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0d10">
 <title>code-mirror</title>
+<!-- Without a manifest "add to home screen" produces a browser shortcut rather
+     than something that opens like an app, which is most of what makes this
+     feel like a web page you visit instead of the session you left running. -->
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
 <link rel="stylesheet" href="/vendor/xterm.css">
 <style>
-  :root { color-scheme: dark; --bg: #0b0d10; --panel: #14181d; --line: #232a32; --fg: #d7dde4;
-    --dim: #7c8794; --accent: #6ea8fe; }
+  /* Dark is the default and stays the default: this is read at whatever hour a
+     machine needs attention, and that is rarely a bright room. `system` follows
+     the device, which is the only setting that knows about sunrise.
+
+     The terminal is themed separately (see `termTheme` in app.js) and defaults
+     to dark whichever of these is in force. Every TUI worth mirroring — Claude
+     Code, psmux, anything with a status line — is written for a dark terminal:
+     dim greys for secondary text, bright primaries for emphasis. On white the
+     greys vanish and the brights glare, so following the page theme is right
+     for the chrome and usually wrong for the content. */
+  :root, :root[data-theme="dark"] { color-scheme: dark; --bg: #0b0d10; --panel: #14181d;
+    --line: #232a32; --fg: #d7dde4; --dim: #7c8794; --accent: #6ea8fe; --control: #1b2129;
+    --control-on: #1a2432; --accent-text: #9cc4ff; --danger: #f08c8c;
+    --live: #6ee7a8; --warn: #ffcf6e; --warn-bg: #241f14; --warn-fg: #10161c; }
+
+  :root[data-theme="light"] { color-scheme: light; --bg: #f4f6f8; --panel: #ffffff;
+    --line: #dde2e8; --fg: #10151b; --dim: #5b6672; --accent: #2563eb; --control: #eaeef3;
+    --control-on: #dbe7fb; --accent-text: #1d4ed8; --danger: #c33b3b;
+    --live: #1a8a4a; --warn: #b45309; --warn-bg: #fdf0d5; --warn-fg: #ffffff; }
+
+  @media (prefers-color-scheme: light) {
+    :root[data-theme="system"] { color-scheme: light; --bg: #f4f6f8; --panel: #ffffff;
+      --line: #dde2e8; --fg: #10151b; --dim: #5b6672; --accent: #2563eb; --control: #eaeef3;
+      --control-on: #dbe7fb; --accent-text: #1d4ed8; --danger: #c33b3b;
+    --live: #1a8a4a; --warn: #b45309; --warn-bg: #fdf0d5; --warn-fg: #ffffff; }
+  }
   * { box-sizing: border-box; }
   html { height: 100%; }
   /* The layout is driven by visualViewport, not by document flow, so the page
@@ -17,28 +50,31 @@
     background: var(--bg); color: var(--fg); overflow: hidden; touch-action: manipulation;
     font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
 
-  header { display: flex; align-items: center; gap: 6px; padding: 6px 8px;
-    background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto;
-    overflow-x: auto; scrollbar-width: none; }
-  header::-webkit-scrollbar { display: none; }
-  .brand { font-weight: 600; white-space: nowrap; }
-  .brand em { color: var(--dim); font-weight: 400; font-style: normal; }
-  select, button { font: inherit; color: var(--fg); background: #1b2129; border: 1px solid var(--line);
+  header { display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+  select, button { font: inherit; color: var(--fg); background: var(--control); border: 1px solid var(--line);
     border-radius: 6px; padding: 5px 9px; cursor: pointer; flex: 0 0 auto; }
-  select { min-width: 90px; max-width: 42vw; }
-  button:active { background: #2a323d; }
-  button.on { border-color: var(--accent); color: #9cc4ff; background: #1a2432; }
-  #status { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
-  #status.live { color: #6ee7a8; }
-  #status.dead { color: #f08c8c; }
+  select { min-width: 90px; max-width: 46vw; }
+  button:active { background: var(--control-on); }
+  button.on { border-color: var(--accent); color: var(--accent-text); background: var(--control-on); }
+  #more { font-size: 16px; line-height: 1; padding: 5px 10px; }
+  /* When all is well this is a dot and nothing else. Words are for when
+     something needs saying — reconnecting, exited, no sessions. */
+  #status { color: var(--dim); flex: 1 1 auto; min-width: 0; overflow: hidden;
+    white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  #status::before { content: "●"; margin-right: 5px; color: var(--dim); }
+  #status.live { color: var(--live); font-size: 0; }
+  #status.live::before { color: var(--live); font-size: 13px; margin: 0; }
+  #status.dead { color: var(--danger); }
+  #status.dead::before { color: var(--danger); }
 
   #activity { display: none; align-items: center; gap: 8px; padding: 5px 10px;
-    background: #10161c; border-bottom: 1px solid var(--line); flex: 0 0 auto; font-size: 12px; }
+    background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; font-size: 12px; }
   #activity.on { display: flex; }
   #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: 0 0 auto; }
   #activity.working #dot { background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
-  #activity.awaiting-input #dot { background: #ffcf6e; animation: pulse .7s ease-in-out infinite; }
-  #activity.idle #dot { background: #6ee7a8; }
+  #activity.awaiting-input #dot { background: var(--warn); animation: pulse .7s ease-in-out infinite; }
+  #activity.idle #dot { background: var(--live); }
   @keyframes pulse { 50% { opacity: .25; } }
   #what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #inferred { color: var(--dim); font-size: 11px; flex: 0 0 auto; }
@@ -54,12 +90,14 @@
      shell keeps its history in xterm's scrollback and its grid fits, while an
      agent repaints its frame and keeps its history in a grid taller than the
      screen. So the nested scrollers never compete for the same gesture. */
-  /* The grid is rendered at the height of the stage, so the stage itself never
-     scrolls vertically — xterm's own viewport does, and that is where the
-     overflowed history lives. Horizontal panning stays with the stage. */
-  /* pan-x only: horizontal panning stays native, and the vertical gesture is
-     left to us so it can drive the terminal's scrollback directly. */
-  body.read #stage { display: block; overflow-x: auto; overflow-y: hidden;
+  /* The whole session grid is rendered, taller than the stage, so the stage is
+     what scrolls vertically — that off-screen part of the grid is where an
+     agent's history lives. A shell's history is in xterm's own scrollback
+     instead, and only one of the two ever has anything in it, so the nested
+     scrollers never compete.
+     pan-x only: horizontal panning stays native and the vertical gesture comes
+     to us, so one handler can move whichever of the two holds the history. */
+  body.read #stage { display: block; overflow: auto;
     touch-action: pan-x; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   #screen { transform-origin: center center; }
   body.read #screen { transform: none !important; width: max-content; }
@@ -67,13 +105,27 @@
   #keys { display: none; padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
     background: var(--panel); border-top: 1px solid var(--line); flex: 0 0 auto; }
   body.touch #keys, body.keys #keys { display: block; }
+  /* The bottom inset exists to clear a home indicator. With the keyboard up
+     there is no home indicator to clear, so that padding becomes a strip of
+     dead panel between the keys and the keyboard. */
+  body.keys #keys { padding-bottom: 6px; }
   .krow { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; }
   .krow::-webkit-scrollbar { display: none; }
-  .krow button { min-width: 44px; height: 42px; padding: 0 11px; font-size: 14px;
+  .krow button { flex: 1 1 auto; min-width: 40px; height: 42px; padding: 0 8px; font-size: 14px;
     display: inline-flex; align-items: center; justify-content: center; }
-  .krow button.mod.armed { border-color: #ffcf6e; color: #ffcf6e; background: #241f14; }
-  .krow button.mod.locked { border-color: #ffcf6e; color: #10161c; background: #ffcf6e; }
-  .krow .sep { flex: 0 0 auto; width: 1px; background: var(--line); margin: 4px 3px; }
+  .krow button.mod.armed { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
+  .krow button.mod.locked { border-color: var(--warn); color: var(--warn-fg); background: var(--warn); }
+
+  /* Floating over the terminal rather than taking key-bar width. Dimmed until
+     touched, so it never competes with what it is sitting on top of. */
+  /* Halfway down the right edge: within a thumb's reach from either end of the
+     screen, and clear of both the prompt at the bottom and the header. */
+  #scrollpad { position: fixed; right: 10px; top: 50%; transform: translateY(-50%); z-index: 6;
+    display: none; flex-direction: column; gap: 8px; opacity: .3; transition: opacity .15s; }
+  #scrollpad.on { display: flex; }
+  #scrollpad:hover, #scrollpad:active { opacity: .95; }
+  #scrollpad button { width: 42px; height: 42px; border-radius: 21px; padding: 0;
+    background: var(--control); }
 
   #history { position: fixed; inset: 0; background: rgba(11,13,16,.97); overflow-y: auto;
     padding: 10px 12px; display: none; z-index: 8; }
@@ -84,8 +136,8 @@
     border-bottom: 1px solid #1a2027; font-size: 12px; align-items: baseline; }
   .ev time { color: var(--dim); font-variant-numeric: tabular-nums; }
   .ev .k { color: var(--accent); }
-  .ev .k.denied { color: #f08c8c; }
-  .ev .k.prompt { color: #ffcf6e; }
+  .ev .k.denied { color: var(--danger); }
+  .ev .k.prompt { color: var(--warn); }
   .ev .d { color: var(--fg); overflow-wrap: anywhere; }
   #history .empty { color: var(--dim); }
 
@@ -95,21 +147,70 @@
     transition: opacity .18s; z-index: 9; max-width: 88vw; text-align: center; }
   #toast.on { opacity: 1; }
 
+  /* Everything that is used occasionally rather than constantly. A header of
+     nine buttons is a control panel; a header of four and a menu is an app. */
+  #menu { position: fixed; top: 0; right: 0; bottom: 0; width: min(340px, 90vw);
+    background: var(--panel); border-left: 1px solid var(--line); z-index: 10;
+    transform: translateX(101%); transition: transform .18s ease; overflow-y: auto;
+    padding: 12px 14px calc(14px + env(safe-area-inset-bottom)); }
+  #menu.on { transform: none; }
+  #scrim { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 9; display: none; }
+  #scrim.on { display: block; }
+  #menu h3, #history h3 { margin: 14px 0 8px; font-size: 11px; color: var(--dim); font-weight: 600;
+    text-transform: uppercase; letter-spacing: .06em; }
+  #menu h3:first-child { margin-top: 0; }
+  .grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  .grid button { flex: 1 0 auto; }
+  #fontrow { align-items: center; margin-bottom: 6px; }
+  #fontnow { flex: 1 1 auto; text-align: center; color: var(--dim); font-size: 12px;
+    font-variant-numeric: tabular-nums; }
+  #facts { font-size: 12px; color: var(--dim); display: grid; grid-template-columns: auto 1fr;
+    gap: 3px 10px; overflow-wrap: anywhere; }
+  #facts b { color: var(--fg); font-weight: 400; }
+  .danger { border-color: #6b3f4a !important; color: #ffc9c9 !important; }
+
+  /* A native <dialog> rather than a hand-built modal: it gets focus trapping,
+     Escape and the top layer for free, none of which is worth reimplementing. */
+  dialog { background: var(--panel); color: var(--fg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 16px; width: min(420px, 92vw); }
+  dialog::backdrop { background: rgba(0,0,0,.55); }
+  dialog h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+  label { display: block; margin: 0 0 10px; font-size: 12px; color: var(--dim); }
+  label input { display: block; width: 100%; margin-top: 4px; font: inherit; color: var(--fg);
+    background: var(--control); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; }
+  label input:focus { outline: none; border-color: var(--accent); }
+  .hint { font-size: 11px; color: var(--dim); margin: -6px 0 12px; }
+  .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+  #newerr { color: var(--danger); font-size: 12px; min-height: 16px; margin-bottom: 6px; }
+  dialog h4 { margin: 0 0 6px; font-size: 11px; color: var(--dim); font-weight: 600;
+    text-transform: uppercase; letter-spacing: .06em; }
+  #runners, #psmuxes { margin-bottom: 12px; }
+  /* A session someone else is already looking at: attaching reshapes their view
+     too, so it is marked rather than hidden. */
+  #psmuxes button.busy { border-style: dashed; }
+
+  /* Takes the terminal's place rather than covering it, so the header stays
+     usable — the session picker is how you get back once one exists. */
+  #empty { flex: 1 1 auto; min-height: 0; display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; }
+  body.empty #empty { display: flex; }
+  body.empty #stage { display: none; }
+  #empty h2 { margin: 0; font-size: 17px; font-weight: 600; }
+  #empty p { margin: 0; max-width: 34ch; color: var(--dim); line-height: 1.6; }
+  #empty button { padding: 9px 18px; border-color: var(--accent); color: var(--accent-text); background: var(--control-on); }
+  /* Nothing to look at, nothing to type into. */
+  body.empty #keys, body.empty #activity, body.empty #scrollpad { display: none !important; }
+
   @media (max-width: 620px) { .brand { display: none; } }
 </style>
 </head>
 <body>
+  <!-- Which session, whether it is connected, and a way in. Everything else is
+       a tap away in the panel, because everything else is occasional. -->
   <header>
-    <div class="brand">code-mirror <em id="peer"></em></div>
     <select id="sessions" title="session"></select>
-    <button id="size" title="resize the session to fit this screen">size</button>
-    <button id="mode" title="fit the whole screen, or keep the text readable">fit</button>
-    <button id="tapmove" title="tap the screen to move the cursor">tap</button>
-    <button id="hist" title="activity history">log</button>
-    <button id="notify" title="notify this device when a session needs you">bell</button>
-    <button id="lock" title="take exclusive input">lock</button>
-    <button id="refresh" title="resend the current screen">redraw</button>
     <div id="status">connecting…</div>
+    <button id="more" title="menu" aria-label="menu">☰</button>
   </header>
 
   <div id="activity">
@@ -120,41 +221,145 @@
   </div>
 
   <div id="stage"><div id="screen"></div></div>
+
+  <!-- A daemon with nothing running is the normal way to arrive now that it can
+       be started on its own. Saying "no sessions" and stopping there makes the
+       app look broken; the only thing to do from here is start one, so offer
+       that instead of a status line. -->
+  <div id="empty">
+    <h2>Nothing running</h2>
+    <p>The daemon is up. Start a session and it will appear here — and on every
+       other device pointed at this machine.</p>
+    <button id="emptynew">New session</button>
+  </div>
   <div id="history"><h3>Activity</h3><div id="events"></div></div>
+
+  <div id="scrim"></div>
+  <aside id="menu">
+    <h3>Session</h3>
+    <div id="facts"></div>
+    <div class="grid">
+      <button id="new" title="start a new session">new session</button>
+      <button id="hist" title="the conversation, read from the transcript">activity log</button>
+    </div>
+
+    <!-- The three tmux size policies, named for what they do rather than for
+         what tmux calls them. `latest` is the default: the session goes to
+         whichever machine you are actually using. -->
+    <h3>Size</h3>
+    <div class="grid">
+      <button data-policy="latest" title="the session follows whichever client is being used">follow me</button>
+      <button data-policy="smallest" title="shrink so every attached client sees all of it">fit all</button>
+      <button data-policy="pinned" title="keep one fixed geometry whoever attaches">pinned</button>
+    </div>
+    <div class="grid"><button id="size">size to this screen</button></div>
+
+    <!-- Dark stays the default; `system` is for whoever has already told their
+         device about sunrise. The terminal is a separate choice because the
+         program inside it has its own idea of colour — see the note at the top
+         of the stylesheet. -->
+    <h3>Appearance</h3>
+    <div class="grid">
+      <button data-theme-mode="system" title="follow this device">system</button>
+      <button data-theme-mode="light" title="light chrome">light</button>
+      <button data-theme-mode="dark" title="dark chrome">dark</button>
+    </div>
+    <div class="grid">
+      <button data-term-theme="dark" title="dark terminal, whatever the page is">terminal dark</button>
+      <button data-term-theme="light" title="light terminal — most TUIs are not written for it">terminal light</button>
+    </div>
+
+    <h3>This view</h3>
+    <!-- Text size is the one thing this code cannot work out for itself, and a
+         bigger font also means a smaller session, so the number is shown. -->
+    <div class="grid" id="fontrow">
+      <button id="fontdown" title="smaller text">A−</button>
+      <span id="fontnow"></span>
+      <button id="fontup" title="larger text">A+</button>
+    </div>
+    <div class="grid">
+      <button id="mode" title="fit the whole grid in, or keep the text legible">readable text</button>
+      <button id="tapmove" title="tap the screen to move the cursor">tap to move</button>
+      <button id="scrollapp" title="force mouse reporting on for a TUI whose own request did not arrive">force mouse</button>
+      <button id="refresh" title="resend the current screen">redraw</button>
+      <button id="notify" title="notify this device when a session needs you">notify me</button>
+      <button id="mute" title="stop this session from notifying anyone">mute this session</button>
+      <button id="lock" title="take exclusive input">lock input</button>
+    </div>
+
+    <h3>Danger</h3>
+    <div class="grid"><button id="kill" class="danger">terminate session</button></div>
+  </aside>
+
+  <!--
+    Scrolling back, floating over the terminal instead of costing a key-bar slot.
+
+    Hidden unless there is history to reach: an agent on the alternate screen has
+    none at all, and a control that never does anything is worse than no control.
+  -->
+  <div id="scrollpad">
+    <button data-scroll="up" title="scroll back">⇞</button>
+    <button data-scroll="down" title="scroll forward">⇟</button>
+  </div>
+
+  <dialog id="newdlg">
+    <h2>New session</h2>
+    <form method="dialog" id="newform">
+      <div id="newerr"></div>
+      <!-- The daemon says what is installed here; the browser only picks. A
+           session that is a plain shell is as useful as one that is an agent —
+           tailing a log from a phone is the same problem this project solves. -->
+      <h4>Run</h4>
+      <div class="grid" id="runners"></div>
+      <!-- Attaching to a multiplexer session that is already running is the
+           other half of starting one: a psmux session is left behind on purpose,
+           and reaching it from a phone is the whole point of this project. -->
+      <h4 id="psmuxhead" hidden>Attach to psmux</h4>
+      <div class="grid" id="psmuxes" hidden></div>
+      <label>Directory
+        <input id="newcwd" list="dirs" spellcheck="false" autocapitalize="none" autocomplete="off" required>
+      </label>
+      <datalist id="dirs"></datalist>
+      <label>Name <span style="opacity:.6">— optional</span>
+        <input id="newname" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="work">
+      </label>
+      <label>Command
+        <input id="newcmd" spellcheck="false" autocapitalize="none" autocomplete="off">
+      </label>
+      <div class="row">
+        <button type="button" id="newcancel">cancel</button>
+        <button type="submit" id="newgo">start</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast"></div>
 
-  <!-- One row, ordered by how often an agent session actually needs each key. -->
+  <!--
+    Only the keys an agent session cannot be driven without, ordered by how often
+    it needs them.
+
+    It was 25, which is a keyboard rather than a key bar — and a keyboard is the
+    one thing the phone already has. Everything droppable was dropped: the
+    symbols (`/ - | ~`) and `home`/`end`/`del` are a long-press away on the soft
+    keyboard; `alt` and `shift` were sticky modifiers for chords an agent never
+    asks for; `pgup`/`pgdn` went to the program and did nothing in a TUI; and
+    scrolling moved to the floating pad, where it costs no width at all.
+  -->
   <div id="keys">
     <div class="krow">
       <button id="kbd" title="open the keyboard">⌨</button>
       <button data-special="escape">esc</button>
       <button data-special="up">↑</button>
       <button data-special="down">↓</button>
-      <!-- Scroll this terminal's own history. Unlike pgup/pgdn these send
-           nothing to the agent, so history stays reachable even when a gesture
-           is swallowed by the wrong layer. -->
-      <button data-scroll="up" title="scroll back through history">⇞</button>
-      <button data-scroll="down" title="scroll forward through history">⇟</button>
+      <button data-special="left">←</button>
+      <button data-special="right">→</button>
       <button data-special="enter">⏎</button>
       <button data-special="newline" title="newline without submitting">↵+</button>
       <button data-special="tab">⇥</button>
       <button data-chord="shift-tab" title="cycle permission mode">⇧⇥</button>
       <button class="mod" data-mod="ctrl">ctrl</button>
-      <button data-special="left">←</button>
-      <button data-special="right">→</button>
-      <span class="sep"></span>
-      <button class="mod" data-mod="alt">alt</button>
-      <button class="mod" data-mod="shift">shift</button>
       <button data-special="backspace">⌫</button>
-      <button data-special="home">home</button>
-      <button data-special="end">end</button>
-      <button data-special="pageup">pgup</button>
-      <button data-special="pagedown">pgdn</button>
-      <button data-special="delete">del</button>
-      <button data-text="/">/</button>
-      <button data-text="-">-</button>
-      <button data-text="|">|</button>
-      <button data-text="~">~</button>
     </div>
   </div>
 

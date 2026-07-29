@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The dark palette, carried over from the web client so the two read as one
+     product. `terminal_bg` is deliberately not near-black: background colour 16
+     is #000000, and against a black surface a menu's selected row is drawn but
+     invisible — which reads as "I cannot tell which item is selected". -->
+<resources>
+    <color name="bg">#0b0d10</color>
+    <color name="panel">#14181d</color>
+    <color name="control">#1b2129</color>
+    <color name="control_on">#1a2432</color>
+    <color name="line">#232a32</color>
+    <color name="fg">#d7dde4</color>
+    <color name="dim">#7c8794</color>
+    <color name="accent">#6ea8fe</color>
+    <color name="accent_text">#9cc4ff</color>
+    <color name="danger">#f08c8c</color>
+    <color name="ok">#6fd39b</color>
+
+    <color name="terminal_bg">#0f1319</color>
+    <color name="terminal_fg">#d7dde4</color>
+</resources>

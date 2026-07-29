@@ -144,11 +144,22 @@ function mapEntry(entry) {
  * project directory that appeared after we started the process.
  */
 class ClaudeCodeFeed extends EventEmitter {
-  constructor({ cwd, startedAt }) {
+  /**
+   * `file` skips discovery entirely.
+   *
+   * A hook payload names the transcript it came from, which is the only way to
+   * observe an agent this daemon did not spawn — one running inside a psmux
+   * session, say. Discovery cannot find that one on purpose: it matches on birth
+   * time so that a session the user started themselves is never mistaken for
+   * this one's, and an agent that was already running fails exactly that test.
+   * Being told the path sidesteps the whole question.
+   */
+  constructor({ cwd, startedAt, file = null }) {
     super();
     this.dir = projectDir(cwd);
     this.startedAt = startedAt;
-    this.file = null;
+    this.file = file;
+    if (file) claimed.add(file);
     this.offset = 0;
     this.remainder = '';
     this.stopped = false;

@@ -45,9 +45,11 @@ const getSession = async (id) => (await (await api('GET', '/api/sessions')).json
 
 function open(id, cols = 100, rows = 30) {
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/attach?id=${id}&cols=${cols}&rows=${rows}`);
-  const seen = { text: '', control: [] };
+  // `frames` counts binary messages, not bytes: the cost a client pays for
+  // output is per-message, so that is the number worth being able to assert on.
+  const seen = { text: '', control: [], frames: 0 };
   ws.on('message', (data, isBinary) => {
-    if (isBinary) seen.text += data.toString('utf8');
+    if (isBinary) { seen.text += data.toString('utf8'); seen.frames++; }
     else seen.control.push(JSON.parse(data.toString('utf8')));
   });
   return new Promise((resolve, reject) => {
@@ -169,13 +171,14 @@ test('the session survives its last client disconnecting', async () => {
 });
 
 test('pinned sessions ignore client size, follow sessions track the smallest', async () => {
-  const pinned = await createSession({ name: 'pinned', cols: 120, rows: 32 });
+  const pinned = await createSession({ name: 'pinned', cols: 120, rows: 32, sizePolicy: 'pinned' });
   const small = await open(pinned.id, 60, 20);
   small.ws.send(JSON.stringify({ t: 'resize', cols: 60, rows: 20 }));
   await new Promise((r) => setTimeout(r, 300));
   assert.strictEqual((await getSession(pinned.id)).cols, 120, 'pinned session was reflowed by a small client');
   small.ws.close();
 
+  // `follow: true` is the older spelling of `smallest`, and has to keep working.
   const following = await createSession({ name: 'following', cols: 120, rows: 32, follow: true });
   const tiny = await open(following.id, 60, 20);
   tiny.ws.send(JSON.stringify({ t: 'resize', cols: 60, rows: 20 }));
@@ -185,6 +188,38 @@ test('pinned sessions ignore client size, follow sessions track the smallest', a
 
   await api('DELETE', `/api/sessions/${pinned.id}`);
   await api('DELETE', `/api/sessions/${following.id}`);
+});
+
+test('a flood reaches the client as few large frames, with nothing lost', async () => {
+  const session = await createSession({ name: 'coalesce', cols: 100, rows: 30 });
+  const client = await openReady(session.id);
+  const framesBefore = client.seen.frames;
+  const bytesBefore = client.seen.text.length;
+
+  // ConPTY hands output over in ~40-55 byte pieces. Sent one WebSocket frame
+  // each — as they were — this produced thousands of messages a second, which
+  // is the load a phone actually feels: one callback and one term.write() each.
+  client.ws.send(Buffer.from('for /l %i in (1,1,1500) do @echo line %i\r'), { binary: true });
+  // `for /l` in cmd.exe is slow and gets slower under load — a machine also
+  // running a dev server and a compiler took 13s for this. The number being
+  // measured is bytes-per-frame, which does not care how long the flood took,
+  // so the wait is generous rather than the flood being made smaller.
+  assert.ok(await waitFor(() => client.seen.text.includes('line 1500'), 60000), 'the flood never finished');
+  await settle(client);
+
+  const frames = client.seen.frames - framesBefore;
+  const bytes = client.seen.text.length - bytesBefore;
+  assert.ok(bytes > 10000, `the flood was too small to measure: ${bytes} bytes`);
+  // Uncoalesced this lands near 50 bytes a frame; the window makes it thousands.
+  assert.ok(bytes / frames > 200,
+    `output was not coalesced: ${bytes} bytes in ${frames} frames (${Math.round(bytes / frames)} B/frame)`);
+
+  // Holding output back must never drop or reorder it.
+  assert.ok(client.seen.text.includes('line 1'), 'the start of the flood went missing');
+  assert.ok(client.seen.text.indexOf('line 1500') > client.seen.text.indexOf('line 1499'), 'frames arrived out of order');
+
+  client.ws.close();
+  await api('DELETE', `/api/sessions/${session.id}`);
 });
 
 test('duplicate session names are rejected', async () => {

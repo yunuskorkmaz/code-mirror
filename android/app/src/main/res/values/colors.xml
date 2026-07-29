@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The light palette, and the default.
+
+    A terminal client does not have to be black. What has to be true is that the
+    chrome and the terminal agree: a dark terminal sunk into a light page reads
+    as a hole, so the terminal surface follows the theme too — see
+    `terminal_bg`, which the emulator's colour scheme is pointed at on startup.
+
+    Note `terminal_bg` is not pure white for the same reason the dark theme's is
+    not pure black: colour 0 is #000000 and colour 15 is #ffffff, and a menu row
+    highlighted with either becomes invisible against a surface of the same
+    value.
+-->
+<resources>
+    <color name="bg">#f4f6f8</color>
+    <color name="panel">#ffffff</color>
+    <color name="control">#eaeef3</color>
+    <color name="control_on">#dbe7fb</color>
+    <color name="line">#dde2e8</color>
+    <color name="fg">#10151b</color>
+    <color name="dim">#5b6672</color>
+    <color name="accent">#2563eb</color>
+    <color name="accent_text">#1d4ed8</color>
+    <color name="danger">#c33b3b</color>
+    <color name="ok">#1a8a4a</color>
+
+    <color name="terminal_bg">#fcfcfd</color>
+    <color name="terminal_fg">#1a1f26</color>
+
+    <!-- Fixed, theme-independent terminal surfaces.
+
+         The terminal has its own setting because the program inside it has its
+         own idea of colour. Claude Code, psmux and most TUIs are written for a
+         dark terminal: they paint dim greys for secondary text and bright
+         primaries for emphasis, and on a white background the greys vanish and
+         the brights glare. Following the app theme is right for the chrome and
+         often wrong for the content, so it is a choice rather than a rule. -->
+    <color name="terminal_bg_dark">#0f1319</color>
+    <color name="terminal_fg_dark">#d7dde4</color>
+    <color name="terminal_bg_light">#fcfcfd</color>
+    <color name="terminal_fg_light">#1a1f26</color>
+</resources>

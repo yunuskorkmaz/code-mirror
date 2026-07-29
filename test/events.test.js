@@ -8,11 +8,42 @@ const path = require('path');
 
 const { mapEntry, describeTool, ClaudeCodeFeed, projectDir } = require('../src/adapters/claude-code');
 const { EventLog, IDLE_AFTER_MS } = require('../src/events');
-const { agentEnv, NESTING_MARKERS } = require('../src/session');
+// A session here spawns a real ConPTY, so keep it away from ~/.code-mirror.
+process.env.CODE_MIRROR_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'code-mirror-events-'));
+
+const { Session, agentEnv, NESTING_MARKERS } = require('../src/session');
 
 const entry = (extra) => ({ uuid: 'u1', timestamp: '2026-07-28T09:25:04.380Z', ...extra });
 
+const until = async (predicate, ms = 6000) => {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return false;
+};
+
 test('the agent environment declares the terminal we actually provide', () => {
+  // This test asks what `agentEnv()` *adds*, so it must not inherit the answer.
+  // Run from a colour-capable terminal the shell exports FORCE_COLOR, and the
+  // test runner rewrites it to '1' in the worker — which then survives into a
+  // session that asked for NO_COLOR and fails the last assertion here for a
+  // reason that has nothing to do with the code under test.
+  const inherited = { FORCE_COLOR: process.env.FORCE_COLOR, NO_COLOR: process.env.NO_COLOR };
+  delete process.env.FORCE_COLOR;
+  delete process.env.NO_COLOR;
+  try {
+    checkAgentEnv();
+  } finally {
+    for (const [key, value] of Object.entries(inherited)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+function checkAgentEnv() {
   const env = agentEnv();
 
   // Every client is xterm.js. Left to probe its environment — and the logon
@@ -23,8 +54,26 @@ test('the agent environment declares the terminal we actually provide', () => {
   assert.strictEqual(env.FORCE_COLOR, '3');
 
   // Nesting markers would make the agent stop writing the transcript the event
-  // layer reads.
+  // layer reads, and make a multiplexer refuse to attach from inside a session.
   for (const marker of NESTING_MARKERS) assert.strictEqual(env[marker], undefined, marker);
+
+  // Measured inside a psmux pane: these are what a daemon started from one
+  // inherits and would otherwise hand to every session it spawns.
+  const inherited = {
+    TMUX: '/tmp/psmux-2108/default,49771,0',
+    TMUX_PANE: '%1',
+    PSMUX_SESSION: 'work',
+    PSMUX_TARGET_SESSION: 'work',
+  };
+  Object.assign(process.env, inherited);
+  try {
+    const nested = agentEnv();
+    for (const marker of Object.keys(inherited)) {
+      assert.strictEqual(nested[marker], undefined, `${marker} reached the session`);
+    }
+  } finally {
+    for (const marker of Object.keys(inherited)) delete process.env[marker];
+  }
 
   // An inherited NO_COLOR describes where the daemon's own output goes — a pipe
   // or a CI log — not the terminal handed to the agent, so it is dropped.
@@ -41,6 +90,50 @@ test('the agent environment declares the terminal we actually provide', () => {
   const plain = agentEnv({ NO_COLOR: '1' });
   assert.strictEqual(plain.NO_COLOR, '1');
   assert.strictEqual(plain.FORCE_COLOR, undefined);
+}
+
+test('a hook can hand a session the transcript of an agent it did not spawn', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-adopt-'));
+  const transcript = path.join(home, 'already-running.jsonl');
+  fs.writeFileSync(transcript, '');
+
+  // cmd.exe, so `matches()` says no and the session starts with no feed — which
+  // is exactly the shape of a `psmux attach` session with an agent inside it.
+  const session = new Session({
+    name: 'adopt',
+    cwd: process.cwd(),
+    command: process.env.COMSPEC || 'cmd.exe',
+    args: [],
+    cols: 80,
+    rows: 24,
+  });
+  try {
+    assert.strictEqual(session.adapter, null, 'a multiplexer should not look like an agent');
+    assert.strictEqual(session.feed, null);
+
+    session.applyHook({
+      name: 'Notification',
+      message: 'Claude needs your permission',
+      transcriptPath: transcript,
+    });
+    assert.strictEqual(session.events.state().status, 'awaiting-input');
+    assert.strictEqual(session.events.state().source, 'hook');
+    assert.ok(session.feed, 'the hook did not hand over a feed');
+
+    // Discovery could never have found this file — it matches on birth time, and
+    // an agent that was already running fails that test by design. So this is
+    // the only way these events reach the session.
+    fs.appendFileSync(transcript, `${JSON.stringify(entry({
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use', id: 't1', name: 'PowerShell', input: { description: 'Run the tests' } }] },
+    }))}\n`);
+
+    const sawTool = await until(() => session.events.state().detail === 'Run the tests', 5000);
+    assert.ok(sawTool, 'the adopted transcript produced no events');
+    assert.strictEqual(session.events.state().source, 'transcript');
+  } finally {
+    session.kill();
+  }
 });
 
 test('transcript entries map to activity events', () => {

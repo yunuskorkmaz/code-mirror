@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A session card. The hairline is what separates it from the background at
+     this contrast; a shadow would not read on a near-black surface. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#22ffffff">
+    <item android:id="@android:id/mask">
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp" />
+            <solid android:color="#ffffff" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp" />
+            <solid android:color="@color/panel" />
+            <stroke android:width="1dp" android:color="@color/line" />
+        </shape>
+    </item>
+</ripple>

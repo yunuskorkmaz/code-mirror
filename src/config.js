@@ -10,7 +10,28 @@ const STATE_DIR = process.env.CODE_MIRROR_HOME || path.join(os.homedir(), '.code
 const DAEMON_FILE = path.join(STATE_DIR, 'daemon.json');
 
 const DEFAULT_PORT = 4577;
+
+/**
+ * Where clients look for the daemon. Distinct from where the daemon *binds*:
+ * a bind address is a set of interfaces to listen on, and `0.0.0.0` is not
+ * somewhere anything can connect to.
+ */
 const DEFAULT_HOST = '127.0.0.1';
+
+/**
+ * Where the daemon listens by default: every interface.
+ *
+ * This is a deliberate choice and it is not the safe one. The daemon spawns
+ * shells and has no authentication, so anything that can reach the port has this
+ * machine. It is bound this way because the devices that need it — a phone, a
+ * tablet, a laptop across the room — arrive over the network, and the access
+ * control that matters is the one in front of it: a router that does not forward
+ * the port, a KeenDNS or Tailscale hostname with its own login, a VPN.
+ *
+ * `--host 127.0.0.1` puts it back on loopback, and `--token` adds a shared
+ * secret for anyone who would rather not rely on the network.
+ */
+const DEFAULT_BIND = '0.0.0.0';
 
 function ensureStateDir() {
   fs.mkdirSync(STATE_DIR, { recursive: true });
@@ -71,6 +92,7 @@ module.exports = {
   DAEMON_FILE,
   DEFAULT_PORT,
   DEFAULT_HOST,
+  DEFAULT_BIND,
   ensureStateDir,
   writeDaemonInfo,
   readDaemonInfo,

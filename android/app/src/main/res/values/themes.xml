@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- DayNight, so the palette follows the theme and the theme follows either
+         the system or an explicit choice (see Theme.java). No action bar: the
+         app supplies its own toolbar, and two of them on a phone costs a row of
+         terminal for nothing. -->
+    <style name="Theme.CodeMirror" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="colorPrimary">@color/accent</item>
+        <item name="colorOnPrimary">@color/panel</item>
+        <item name="colorSecondary">@color/accent</item>
+        <item name="colorSurface">@color/panel</item>
+        <item name="colorOnSurface">@color/fg</item>
+        <item name="colorSurfaceVariant">@color/control</item>
+        <item name="colorOnSurfaceVariant">@color/dim</item>
+        <item name="colorOutline">@color/line</item>
+        <item name="colorError">@color/danger</item>
+        <item name="android:colorBackground">@color/bg</item>
+        <item name="android:textColorPrimary">@color/fg</item>
+        <item name="android:textColorSecondary">@color/dim</item>
+        <item name="materialAlertDialogTheme">@style/Theme.CodeMirror.Dialog</item>
+        <item name="alertDialogTheme">@style/Theme.CodeMirror.Dialog</item>
+        <item name="bottomSheetDialogTheme">@style/Theme.CodeMirror.BottomSheet</item>
+    </style>
+
+    <style name="Theme.CodeMirror.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorSurface">@color/panel</item>
+        <item name="colorOnSurface">@color/fg</item>
+        <item name="colorPrimary">@color/accent</item>
+        <item name="android:textColorPrimary">@color/fg</item>
+        <item name="android:textColorSecondary">@color/dim</item>
+        <item name="shapeAppearanceOverlay">@style/Shape.CodeMirror.Dialog</item>
+    </style>
+
+    <style name="Shape.CodeMirror.Dialog" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">24dp</item>
+    </style>
+
+    <!-- Sheets rather than dialogs for anything with a list in it: they open
+         from the thumb, are dismissed by a flick, and do not push the content
+         they came from off-centre. -->
+    <style name="Theme.CodeMirror.BottomSheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="colorSurface">@color/panel</item>
+        <item name="colorOnSurface">@color/fg</item>
+        <item name="colorPrimary">@color/accent</item>
+        <item name="android:textColorPrimary">@color/fg</item>
+        <item name="android:textColorSecondary">@color/dim</item>
+        <item name="android:navigationBarColor">@color/panel</item>
+    </style>
+
+    <style name="Text.Title" parent="">
+        <item name="android:textColor">@color/fg</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="Text.Label" parent="">
+        <item name="android:textColor">@color/dim</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:letterSpacing">0.08</item>
+    </style>
+
+    <style name="Text.Body" parent="">
+        <item name="android:textColor">@color/fg</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="Text.Meta" parent="">
+        <item name="android:textColor">@color/dim</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+</resources>

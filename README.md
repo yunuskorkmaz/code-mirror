@@ -17,15 +17,21 @@ npm install
 ## Use
 
 ```powershell
+node bin/code-mirror.js start                # bring the broker up and print the browser URL
 node bin/code-mirror.js new --name work      # starts a mirrored claude session in the current directory
 node bin/code-mirror.js attach work          # mirror it into this terminal (Ctrl-\ detaches)
-node bin/code-mirror.js web                  # print the browser URL
 node bin/code-mirror.js ls                   # sessions, attached clients, sizes
 node bin/code-mirror.js kill work
+node bin/code-mirror.js stop                 # stop the broker and everything under it
 ```
 
-`new` starts the broker automatically if it is not already running. Sessions keep running with nobody
-attached — closing the browser or losing your phone's connection changes nothing.
+`start` is usually all you need: open the URL it prints and start sessions from the browser. `new` also
+starts the broker if it is not already running. Sessions keep running with nobody attached — closing the
+browser or losing your phone's connection changes nothing.
+
+From the browser you can start a session in any directory the daemon offers, running Claude Code or a
+plain shell — PowerShell, Windows PowerShell, Command Prompt, whatever is actually installed. A mirrored
+shell is as useful as a mirrored agent when what you want from the couch is to tail a log.
 
 ## Knowing whether it needs you
 
@@ -82,10 +88,9 @@ pan with a finger, rather than the whole grid shrunk into a letterboxed strip. S
 own, so it has momentum and works in both directions; dragging up and down inside the terminal moves
 through scrollback.
 
-**`size` makes the session fit your phone.** A desktop-sized terminal will always need panning on a
-phone. `size` reshapes the session itself to your screen — that is the real fix. If nobody else is
-attached it happens by itself, since there is no one for the reflow to disturb; with another viewer
-watching it waits for you to press the button.
+**The session already fits your phone.** By default it takes the shape of whichever client you are
+using, so opening it on a phone reshapes it to the phone. `size` is there for when you want to name a
+geometry instead, and pins the session to it.
 
 **Tap-to-move is off until you ask for it.** `tap` turns it on. It moves the cursor by sending arrow
 keys, which is what you want in a long prompt and not what you want while a menu is open — there the
@@ -100,10 +105,14 @@ you edit a prompt without a mouse. Taps more than a few rows from the cursor are
 a prompt with history a long run of up-arrows would recall the previous command and throw your draft
 away. Press `tap:cursor` to switch back to sending real mouse clicks to the program.
 
-**Scroll up to read back.** `size` gives the session a terminal several screens tall, so earlier output
-stays where you can scroll to it — an agent redraws its frame rather than letting lines scroll off, and
-a terminal exactly as tall as your phone would keep nothing. Scrolling up stays put while the agent
-works; scrolling back to the bottom resumes following it. `⇞`/`⇟` do the same from the key bar.
+**Scroll up to read back — where there is anything to read back to.** A shell fills the terminal's
+scrollback as usual and `⇞`/`⇟` walk it. An agent does not: it redraws its frame in place rather than
+letting lines scroll off, so the terminal genuinely holds nothing older than what is on screen. `log` is
+the answer there — it is the transcript itself and reaches far further than any terminal would.
+
+If you would rather have a few screens of scrollable terminal anyway, `?history=3` makes the session
+that many screens tall. It is off by default because the agent puts its prompt at the bottom of the
+session, so a taller session means scrolling down to find the thing you type into.
 
 **`log` is the conversation itself** — prompts, replies, tools and results with times, read from the
 transcript rather than the screen. It reaches further back than the terminal does.
@@ -138,9 +147,17 @@ session itself.
 
 If you would rather expose the port directly, bind wider and set a token:
 
-```powershell
-node bin/code-mirror.js daemon --host 0.0.0.0 --token "$(New-Guid)"
-```
+The daemon listens on every interface, so a phone on the same network — or a reverse proxy such as
+KeenDNS, Cloudflare Tunnel or Tailscale — reaches it with no extra flags. `code-mirror web` prints every
+address it is reachable on.
+
+There is **no authentication**: anything that can reach the port gets a shell on this machine. That is
+deliberate, and it means the access control has to live in front of the port — a router that does not
+forward it, a tunnel with its own login, a VPN. Use `--host 127.0.0.1` to keep it on this machine, or
+`--token <secret>` to add one.
+
+Behind a proxy, the one setting that matters is **WebSocket upgrades**: without them the page loads and
+never connects. On Windows, inbound access also needs a firewall rule for the port.
 
 ## The one constraint
 
@@ -152,15 +169,31 @@ is what makes everything else work; see `docs/ARCHITECTURE.md`.
 
 | Flag | Effect |
 | --- | --- |
-| `--size 120x32` | pinned terminal geometry (default) |
-| `--follow` | tmux-style: shrink to the smallest attached client |
+| `--size 120x32` | starting terminal geometry |
+| `--policy latest` | the session follows whichever client is being used (default) |
+| `--policy smallest` | tmux's default: shrink to fit every attached client |
+| `--policy pinned` | one fixed geometry, whoever attaches |
 | `--cwd <path>` | working directory for the agent |
 | `-- <cmd> [args]` | mirror something other than `claude` |
 
-If you are the only one connected, the session takes the shape of your screen — connect from the desktop
-and it is desktop-shaped, connect from the phone and it is phone-shaped. While someone else is attached
-it keeps its geometry instead, since there is one terminal and reshaping it reflows their view too;
-`size` does it explicitly when you mean to.
+## Size follows you
+
+By default a session takes the shape of whichever client you are actually using — tmux's
+`window-size latest`. Attach on the phone and it becomes phone-shaped; press a key on the desktop and
+it comes straight back, without either of you having to type a resize command. Read-only clients never
+reshape anything.
+
+Naming a size explicitly — `code-mirror resize`, or the web UI's **size** button — pins the session to
+that geometry, exactly as `resize-window` does in tmux. Hand it back with `code-mirror resize <name>
+--policy latest`, or **follow me** in the web UI's `⋯` menu.
+
+## From the browser
+
+`＋` starts a session — the daemon offers its own directory and any others where sessions are already
+running, so a phone does not have to type a Windows path from memory. `⋯` holds the size policy, the
+session's details, and everything else that gets used occasionally. Add the page to your home screen
+and it opens as an app; if the daemon's machine is asleep it will say so rather than showing a browser
+error.
 
 ## Development
 
