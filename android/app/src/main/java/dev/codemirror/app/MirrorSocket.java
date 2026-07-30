@@ -59,6 +59,14 @@ public final class MirrorSocket extends WebSocketListener implements TerminalSes
         /** Whether this session is allowed to notify. Any client can change it. */
         void onMuted(boolean muted);
 
+        /**
+         * One entry of the conversation, mapped from the agent's transcript.
+         *
+         * `replace` is the batch that arrives with `hello` — the recent history —
+         * as opposed to a single event arriving live.
+         */
+        void onEvents(java.util.List<ChatEvent> events, boolean replace);
+
         void onClosed(String reason);
     }
 
@@ -191,14 +199,28 @@ public final class MirrorSocket extends WebSocketListener implements TerminalSes
                     events.onMuted(s.optBoolean("muted"));
                     // A session with no adapter has nothing being observed, and
                     // reporting an inferred state for a plain shell would be
-                    // inventing information.
-                    if (s.isNull("adapter")) events.onState(null, null, false, null);
-                    else publishState(s.optJSONObject("state"));
+                    // inventing information — except when a hook has already
+                    // spoken. A hook is an observation, and it arrives for
+                    // agents this daemon never spawned.
+                    JSONObject state = s.optJSONObject("state");
+                    boolean observed = !s.isNull("adapter")
+                            || (state != null && "hook".equals(state.optString("source")));
+                    if (observed) publishState(state);
+                    else events.onState(null, null, false, null);
+                    // `hello` carries the recent history, so the conversation is
+                    // there to read the moment a session opens rather than
+                    // filling up from whatever happens next.
+                    events.onEvents(ChatEvent.parseAll(msg.optJSONArray("events")), true);
                     break;
                 }
-                case "event":
+                case "event": {
                     publishState(msg.optJSONObject("state"));
+                    ChatEvent event = ChatEvent.parse(msg.optJSONObject("event"));
+                    if (event != null) {
+                        events.onEvents(java.util.Collections.singletonList(event), false);
+                    }
                     break;
+                }
                 case "resized":
                     events.onResized(msg.optInt("cols"), msg.optInt("rows"));
                     break;

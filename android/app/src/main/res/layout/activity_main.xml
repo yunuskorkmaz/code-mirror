@@ -76,6 +76,24 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/viewToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:paddingTop="7dp"
+            android:paddingBottom="7dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_header_button"
+            android:textColor="@color/fg"
+            android:textSize="15sp"
+            android:gravity="center"
+            android:clickable="true"
+            android:focusable="true"
+            android:visibility="gone"
+            android:text="chat" />
+
+        <TextView
             android:id="@+id/menu"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -139,6 +157,83 @@
             android:focusable="true"
             android:focusableInTouchMode="true"
             android:visibility="gone" />
+
+        <!-- The conversation, read from the transcript rather than the screen.
+             A second view of the same session, not a replacement: an agent's
+             answer is worth reading as text, and its permission prompt is only
+             answerable in the terminal. -->
+        <LinearLayout
+            android:id="@+id/chat"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:background="@color/bg"
+            android:visibility="gone">
+
+            <ScrollView
+                android:id="@+id/chatScroll"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp">
+
+                <LinearLayout
+                    android:id="@+id/chatList"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </ScrollView>
+
+            <!-- Typing here writes to the same pty the terminal does. The point
+                 of two views is that both drive the session. -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:background="@color/panel"
+                android:padding="8dp">
+
+                <EditText
+                    android:id="@+id/chatInput"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_field"
+                    android:hint="message, or a number to answer"
+                    android:textColor="@color/fg"
+                    android:textColorHint="@color/dim"
+                    android:textSize="14sp"
+                    android:maxLines="4"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="10dp"
+                    android:inputType="textVisiblePassword|textMultiLine" />
+
+                <TextView
+                    android:id="@+id/chatSend"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_fab"
+                    android:paddingStart="18dp"
+                    android:paddingEnd="18dp"
+                    android:paddingTop="12dp"
+                    android:paddingBottom="12dp"
+                    android:text="send"
+                    android:textColor="@color/panel"
+                    android:textStyle="bold"
+                    android:textSize="14sp"
+                    android:gravity="center"
+                    android:clickable="true"
+                    android:focusable="true" />
+            </LinearLayout>
+        </LinearLayout>
 
         <!-- The one action on the list screen, where a thumb already is. -->
         <TextView

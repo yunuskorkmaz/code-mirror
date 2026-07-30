@@ -68,6 +68,13 @@ public class MainActivity extends AppCompatActivity
     private TextView subtitleView;
     private TextView activityView;
     private TerminalView terminalView;
+    private View chatView;
+    private LinearLayout chatList;
+    private android.widget.ScrollView chatScroll;
+    private EditText chatInput;
+    private View viewToggle;
+    /** Which of the two views of this session is on screen. */
+    private boolean chatOpen;
 
     private Servers servers;
     private Daemon daemon;
@@ -156,6 +163,11 @@ public class MainActivity extends AppCompatActivity
         subtitleView = findViewById(R.id.subtitle);
         activityView = findViewById(R.id.activity);
         terminalView = findViewById(R.id.terminal);
+        chatView = findViewById(R.id.chat);
+        chatList = findViewById(R.id.chatList);
+        chatScroll = findViewById(R.id.chatScroll);
+        chatInput = findViewById(R.id.chatInput);
+        viewToggle = findViewById(R.id.viewToggle);
 
         textSizeSp = prefs().getInt(KEY_TEXT_SIZE, DEFAULT_TEXT_SIZE_SP);
         forceMouse = prefs().getBoolean(KEY_FORCE_MOUSE, false);
@@ -178,6 +190,8 @@ public class MainActivity extends AppCompatActivity
             if (l != ol || t != ot || r != or_ || b != ob) scheduleSettle();
         });
 
+        viewToggle.setOnClickListener(v -> setChatOpen(!chatOpen));
+        findViewById(R.id.chatSend).setOnClickListener(v -> sendChatInput());
         findViewById(R.id.menu).setOnClickListener(v -> showMenu());
         backButton.setOnClickListener(v -> showHome());
         fab.setOnClickListener(v -> openNewSession());
@@ -209,8 +223,11 @@ public class MainActivity extends AppCompatActivity
         homeScroll.setVisibility(View.VISIBLE);
         fab.setVisibility(daemon == null ? View.GONE : View.VISIBLE);
         terminalView.setVisibility(View.GONE);
+        chatView.setVisibility(View.GONE);
+        chatOpen = false;
         keybar.setVisibility(View.GONE);
         backButton.setVisibility(View.GONE);
+        viewToggle.setVisibility(View.GONE);
         activityView.setVisibility(View.GONE);
         titleView.setText("code-mirror");
         setSubtitle(daemon == null ? "no server yet" : currentServerName());
@@ -221,9 +238,12 @@ public class MainActivity extends AppCompatActivity
     private void showTerminal() {
         homeScroll.setVisibility(View.GONE);
         fab.setVisibility(View.GONE);
+        chatOpen = false;
+        chatView.setVisibility(View.GONE);
         terminalView.setVisibility(View.VISIBLE);
         keybar.setVisibility(View.VISIBLE);
         backButton.setVisibility(View.VISIBLE);
+        ((TextView) viewToggle).setText("chat");
         terminalView.requestFocus();
     }
 
@@ -232,8 +252,133 @@ public class MainActivity extends AppCompatActivity
         settleHandler.postDelayed(settle, SETTLE_MS);
     }
 
+
+    // ------------------------------------------------------------------ chat
+
+    /**
+     * The conversation, as a second view of the same session.
+     *
+     * Not a replacement for the terminal, and it could not be one: a permission
+     * prompt is a TUI menu, and answering it means sending a keystroke to the
+     * program drawing it. What this is for is reading — an agent's answer is
+     * prose, and prose in a 60-column grid on a phone is a chore. So both views
+     * drive the same pty and you switch by what you are doing: reading, or
+     * answering.
+     *
+     * There is nothing to show for a session with no adapter — a plain shell has
+     * no conversation — so the toggle is hidden for those rather than offering
+     * an empty screen.
+     */
+    private void setChatOpen(boolean open) {
+        chatOpen = open;
+        chatView.setVisibility(open ? View.VISIBLE : View.GONE);
+        terminalView.setVisibility(open ? View.GONE : View.VISIBLE);
+        // The key bar belongs to the terminal: chat has its own input row, and
+        // esc/ctrl/arrows mean nothing to a text field.
+        keybar.setVisibility(open ? View.GONE : View.VISIBLE);
+        ((TextView) viewToggle).setText(open ? "term" : "chat");
+        if (open) {
+            renderChat();
+            chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
+        } else {
+            terminalView.requestFocus();
+        }
+    }
+
+    /**
+     * Send what was typed in the chat box to the pty.
+     *
+     * With a newline, because that is what "send" means to a program waiting at
+     * a prompt — and a number typed alone is how a permission menu is answered,
+     * which is the commonest thing anyone does from a phone.
+     */
+    private void sendChatInput() {
+        String text = chatInput.getText().toString();
+        if (text.isEmpty() || session() == null) return;
+        session().write(text + "\r");
+        chatInput.setText("");
+    }
+
+    private void renderChat() {
+        chatList.removeAllViews();
+        java.util.List<ChatEvent> events = service == null
+                ? java.util.Collections.emptyList() : service.events();
+        if (events.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("Nothing recorded yet.\n\n"
+                    + "This reads the agent's transcript, so it fills up as the conversation does.");
+            empty.setTextColor(getColor(R.color.dim));
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(24), dp(64), dp(24), dp(24));
+            chatList.addView(empty);
+            return;
+        }
+        for (ChatEvent event : events) chatList.addView(chatRow(event));
+    }
+
+    /** Append without rebuilding: a long conversation is hundreds of views. */
+    private void appendChat(java.util.List<ChatEvent> incoming) {
+        if (!chatOpen) return;
+        if (chatList.getChildCount() == 1 && !(chatList.getChildAt(0) instanceof LinearLayout)) {
+            chatList.removeAllViews();
+        }
+        for (ChatEvent event : incoming) chatList.addView(chatRow(event));
+        chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private View chatRow(ChatEvent event) {
+        if (event.isNote()) {
+            // Tool calls and hooks are the commentary between messages: shown,
+            // but never as something anyone said.
+            TextView note = new TextView(this);
+            note.setText(event.summary());
+            note.setTextColor(getColor("tool-denied".equals(event.kind) ? R.color.danger : R.color.dim));
+            note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            note.setTypeface(Typeface.MONOSPACE);
+            note.setPadding(dp(8), dp(3), dp(8), dp(3));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.setMargins(0, 0, 0, dp(2));
+            note.setLayoutParams(params);
+            return note;
+        }
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        boolean mine = event.isPrompt();
+        row.setGravity(mine ? Gravity.END : Gravity.START);
+
+        TextView bubble = new TextView(this);
+        bubble.setText(event.text == null ? "" : event.text);
+        bubble.setTextColor(getColor(mine ? R.color.accent_text : R.color.fg));
+        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        bubble.setBackground(getDrawable(mine ? R.drawable.bg_bubble_user : R.drawable.bg_bubble_agent));
+        bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
+        bubble.setLineSpacing(dp(2), 1f);
+        // Selectable because the useful thing in an agent's answer is often a
+        // path or a command, and retyping one on a phone is not realistic.
+        bubble.setTextIsSelectable(true);
+        LinearLayout.LayoutParams bubbleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bubbleParams.setMargins(mine ? dp(48) : 0, dp(4), mine ? 0 : dp(48), dp(4));
+        row.addView(bubble, bubbleParams);
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        row.setLayoutParams(params);
+        return row;
+    }
+
+    @Override
+    public void onEvents(java.util.List<ChatEvent> incoming, boolean replace) {
+        if (replace) renderChat();
+        else appendChat(incoming);
+    }
+
+    /** Whether a session is open at all — in either of its two views. */
     private boolean terminalOpen() {
-        return terminalView.getVisibility() == View.VISIBLE;
+        return terminalView.getVisibility() == View.VISIBLE || chatOpen;
     }
 
     /**
@@ -1232,8 +1377,12 @@ public class MainActivity extends AppCompatActivity
      */
     @Override
     public void onState(String status, String message, boolean inferred, String unavailable) {
+        // No adapter, no conversation: a plain shell has nothing to read, and
+        // offering an empty chat view would be inventing a feature.
+        viewToggle.setVisibility(status == null ? View.GONE : View.VISIBLE);
         if (status == null) {
             activityView.setVisibility(View.GONE);
+            if (chatOpen) setChatOpen(false);
             return;
         }
         boolean waiting = "awaiting-input".equals(status);

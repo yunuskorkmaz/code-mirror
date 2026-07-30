@@ -50,6 +50,9 @@ public class MirrorService extends Service implements MirrorSocket.Events, Termi
 
         void onState(String status, String message, boolean inferred, String unavailable);
 
+        /** The conversation grew, or was replaced wholesale by `hello`'s history. */
+        void onEvents(java.util.List<ChatEvent> events, boolean replace);
+
         void onRefused(String reason);
 
         void onClosed(String reason);
@@ -78,6 +81,16 @@ public class MirrorService extends Service implements MirrorSocket.Events, Termi
     private boolean muted;
     private int peers;
     private String lastStatus;
+    /**
+     * The conversation so far, kept by the service rather than the Activity.
+     *
+     * Same reason the socket is here: the phone goes in a pocket, the agent
+     * keeps working, and coming back should show what happened rather than a
+     * gap. Bounded because a long run is thousands of tool calls and this is a
+     * phone.
+     */
+    private static final int MAX_EVENTS = 500;
+    private final java.util.ArrayList<ChatEvent> events = new java.util.ArrayList<>();
 
     @Override
     public void onCreate() {
@@ -151,6 +164,18 @@ public class MirrorService extends Service implements MirrorSocket.Events, Termi
         return session != null;
     }
 
+    public java.util.List<ChatEvent> events() {
+        return events;
+    }
+
+    @Override
+    public void onEvents(java.util.List<ChatEvent> incoming, boolean replace) {
+        if (replace) events.clear();
+        events.addAll(incoming);
+        while (events.size() > MAX_EVENTS) events.remove(0);
+        if (listener != null) listener.onEvents(incoming, replace);
+    }
+
     /**
      * Attach to a session, replacing whatever was attached before.
      *
@@ -166,6 +191,7 @@ public class MirrorService extends Service implements MirrorSocket.Events, Termi
         this.muted = false;
         this.peers = 0;
         this.lastStatus = null;
+        this.events.clear();
 
         socket = new MirrorSocket(daemon, this);
         session = new TerminalSession(socket, transcriptRows, this);
